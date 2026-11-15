@@ -117,3 +117,17 @@ button:disabled{opacity:.5;cursor:not-allowed}
 .tour-actions{display:flex;justify-content:space-between;gap:8px}.tour-actions button{flex:1;justify-content:center;font-size:13px}
 @media(max-width:520px){.help-fab{right:12px;bottom:12px;padding:12px}.help-fab span{display:none}.help-panel{right:8px;bottom:70px}}
 .help-group{font-size:11px;font-weight:700;color:#9aa39d;letter-spacing:.5px;margin:10px 2px 6px}
+/* ---- voice guide character ---- */
+.guide{display:flex;align-items:center;gap:9px;min-width:0}.guide>span:nth-child(2){min-width:0}.guide b{display:block;font-size:13px;color:#315e49}.guide small{display:block;font-size:10.5px;color:#8b948e;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.guide-face{flex:none;width:38px;height:38px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff7e0,#f3d58f);display:grid;place-items:center;font-size:20px;box-shadow:0 0 0 2px #fff,0 0 0 4px #f0d08a;transition:transform .2s}
+.guide-face.small{width:34px;height:34px;font-size:18px}
+.guide.talking .guide-face{animation:guide-bob .6s ease-in-out infinite}
+@keyframes guide-bob{0%,100%{transform:translateY(0) scale(1)}50%{transform:translateY(-2px) scale(1.06)}}
+.guide-wave{display:flex;align-items:center;gap:2px;height:16px;flex:none}.guide-wave i{width:3px;border-radius:2px;background:#c99838;animation:guide-wave .9s ease-in-out infinite}
+.guide-wave i:nth-child(1){height:6px}.guide-wave i:nth-child(2){height:14px;animation-delay:.15s}.guide-wave i:nth-child(3){height:9px;animation-delay:.3s}.guide-wave i:nth-child(4){height:12px;animation-delay:.45s}
+@keyframes guide-wave{0%,100%{transform:scaleY(.4)}50%{transform:scaleY(1)}}
+.voice-box{display:flex;align-items:center;gap:10px;background:#fbf6ea;border:1px solid #f0e0b8;border-radius:12px;padding:10px;margin-bottom:6px}
+.voice-main{flex:1;min-width:0;display:grid;gap:6px}.voice-main b{font-size:12.5px;color:#7d5c1c}
+.voice-styles{display:flex;gap:5px;flex-wrap:wrap}.voice-styles button{border:1px solid #ecd9ad;background:#fff;color:#7d5c1c;border-radius:20px;padding:4px 10px;font-size:11.5px;cursor:pointer;font-family:inherit}.voice-styles button.active{background:#c99838;border-color:#c99838;color:#fff}
+.voice-main select{border:1px solid #ecd9ad;border-radius:7px;padding:5px;font-size:11.5px;background:#fff;font-family:inherit;max-width:100%}
+.voice-test{flex:none;display:flex;align-items:center;gap:4px;border:0;background:#315e49;color:#fff;border-radius:20px;padding:7px 11px;font-size:12px;cursor:pointer;font-family:inherit}

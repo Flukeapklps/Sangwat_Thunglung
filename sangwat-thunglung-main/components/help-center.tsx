@@ -130,22 +130,86 @@ const TOPICS: Topic[] = [
   },
 ]
 
-// ---------------------------------------------------------------- speech
+// ---------------------------------------------------------------- voice guide "น้องข้าวหอม"
+
+const GUIDE_NAME = 'น้องข้าวหอม'
+
+type VoiceStyle = 'bright' | 'soft' | 'quick'
+const STYLES: Record<VoiceStyle, { label: string; rate: number; pitch: number }> = {
+  bright: { label: 'สดใส', rate: 1.08, pitch: 1.25 },
+  soft: { label: 'นุ่มนวล', rate: 0.95, pitch: 1.05 },
+  quick: { label: 'กระชับ', rate: 1.3, pitch: 1.15 },
+}
+
+/** turns a step's instruction into friendly, varied spoken Thai */
+function narrate(topic: Topic, index: number, text: string, opts: { missing?: boolean; waitClick?: boolean }) {
+  const clean = text.replace(/[\s.]+$/, '').replace(/\s*\/\s*/g, ' หรือ ')
+  const polite = (t: string) => (/(ค่ะ|นะคะ|คะ)$/.test(t) ? t : `${t} ค่ะ`)
+  if (opts.missing) return `อุ๊ย ${polite(clean)}`
+  const last = index === topic.steps.length - 1
+  const fillers = ['ต่อไปนะคะ', 'ดีมากเลยค่ะ', 'โอเคค่ะ', 'ถัดมานะคะ', 'เยี่ยมเลยค่ะ']
+  let out = ''
+  if (index === 0) out = `สวัสดีค่ะ ${GUIDE_NAME}เองนะคะ วันนี้จะพาไปดูเรื่อง ${topic.title.replace(/\s*\/\s*/g, ' หรือ ')} กันค่ะ. `
+  else out = `${fillers[(index + topic.id.length) % fillers.length]}. `
+  out += opts.waitClick ? `${clean} ลองกดเลยค่ะ` : polite(clean)
+  if (last) out += `. เก่งมากเลยค่ะ! ถ้าสงสัยอะไรอีก กดปุ่มวิธีใช้ ได้ทุกเมื่อนะคะ`
+  return out
+}
+
+/** short chimes made with the Web Audio API (no sound files needed) */
+function useChimes() {
+  const ctxRef = useRef<AudioContext | null>(null)
+  const unlock = useCallback(() => {
+    try {
+      const AC = window.AudioContext || (window as any).webkitAudioContext
+      if (!AC) return
+      if (!ctxRef.current) ctxRef.current = new AC()
+      if (ctxRef.current.state === 'suspended') void ctxRef.current.resume()
+    } catch {}
+  }, [])
+  const play = useCallback((kind: 'step' | 'done' | 'tap') => {
+    const ctx = ctxRef.current
+    if (!ctx) return
+    const notes = kind === 'done' ? [523.25, 659.25, 783.99, 1046.5] : kind === 'tap' ? [988] : [784, 1175]
+    const gap = kind === 'done' ? 0.11 : 0.08
+    notes.forEach((f, i) => {
+      const t = ctx.currentTime + i * gap
+      const o = ctx.createOscillator(), g = ctx.createGain()
+      o.type = 'sine'; o.frequency.value = f
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.08, t + 0.015); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.28)
+      o.connect(g).connect(ctx.destination); o.start(t); o.stop(t + 0.3)
+    })
+  }, [])
+  return { unlock, play }
+}
+
+const VOICE_RANK = [/premium/i, /enhanced|ปรับปรุง/i, /neural|natural/i, /narisa/i, /google/i, /kanya/i]
+const rankVoice = (v: SpeechSynthesisVoice) => { const i = VOICE_RANK.findIndex((r) => r.test(v.name)); return i < 0 ? 99 : i }
 
 function useThaiSpeech() {
   const [enabled, setEnabled] = useState(true)
-  const [voice, setVoice] = useState<SpeechSynthesisVoice | null>(null)
+  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([])
+  const [voiceName, setVoiceName] = useState('')
+  const [style, setStyleState] = useState<VoiceStyle>('bright')
   const [supported, setSupported] = useState(false)
+  const [speaking, setSpeaking] = useState(false)
+  const chimes = useChimes()
   useEffect(() => {
-    try { const v = localStorage.getItem('sangwat-help-sound'); if (v === 'off') setEnabled(false) } catch {}
+    try {
+      if (localStorage.getItem('sangwat-help-sound') === 'off') setEnabled(false)
+      const st = localStorage.getItem('sangwat-help-style') as VoiceStyle | null
+      if (st && st in STYLES) setStyleState(st)
+      setVoiceName(localStorage.getItem('sangwat-help-voice') || '')
+    } catch {}
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return
     setSupported(true)
-    const pick = () => setVoice(window.speechSynthesis.getVoices().find((v) => v.lang.toLowerCase().startsWith('th')) ?? null)
-    pick()
-    window.speechSynthesis.addEventListener?.('voiceschanged', pick)
-    return () => window.speechSynthesis.removeEventListener?.('voiceschanged', pick)
+    const load = () => setVoices(window.speechSynthesis.getVoices().filter((v) => v.lang.toLowerCase().replace('_', '-').startsWith('th')).sort((a, b) => rankVoice(a) - rankVoice(b)))
+    load()
+    window.speechSynthesis.addEventListener?.('voiceschanged', load)
+    return () => window.speechSynthesis.removeEventListener?.('voiceschanged', load)
   }, [])
-  const stop = useCallback(() => { try { window.speechSynthesis?.cancel() } catch {} }, [])
+  const voice = voices.find((v) => v.name === voiceName) ?? voices[0] ?? null
+  const stop = useCallback(() => { try { window.speechSynthesis?.cancel() } catch {}; setSpeaking(false) }, [])
   const speak = useCallback((text: string) => {
     if (!enabled || !supported) return
     try {
@@ -153,15 +217,21 @@ function useThaiSpeech() {
       const u = new SpeechSynthesisUtterance(text)
       u.lang = 'th-TH'
       if (voice) u.voice = voice
-      u.rate = 0.95
+      u.rate = STYLES[style].rate
+      u.pitch = STYLES[style].pitch
+      u.onstart = () => setSpeaking(true)
+      u.onend = () => setSpeaking(false)
+      u.onerror = () => setSpeaking(false)
       window.speechSynthesis.speak(u)
     } catch {}
-  }, [enabled, supported, voice])
-  /** iPhone only allows speech that starts from a tap: call this inside click handlers */
+  }, [enabled, supported, voice, style])
+  /** iPhone only allows sound that starts from a tap: call this inside click handlers */
   const prime = useCallback(() => {
+    chimes.unlock()
     if (!enabled || !supported) return
     try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; u.lang = 'th-TH'; window.speechSynthesis.speak(u) } catch {}
-  }, [enabled, supported])
+  }, [enabled, supported, chimes])
+  const chime = useCallback((kind: 'step' | 'done' | 'tap') => { if (enabled) chimes.play(kind) }, [enabled, chimes])
   const toggle = useCallback(() => {
     setEnabled((e) => {
       const next = !e
@@ -170,7 +240,9 @@ function useThaiSpeech() {
       return next
     })
   }, [])
-  return { enabled, toggle, speak, stop, prime, supported, hasThai: !!voice }
+  const setStyle = useCallback((st: VoiceStyle) => { setStyleState(st); try { localStorage.setItem('sangwat-help-style', st) } catch {} }, [])
+  const chooseVoice = useCallback((name: string) => { setVoiceName(name); try { localStorage.setItem('sangwat-help-voice', name) } catch {} }, [])
+  return { enabled, toggle, speak, stop, prime, chime, supported, speaking, hasThai: voices.length > 0, voices, voice, chooseVoice, style, setStyle }
 }
 
 // ---------------------------------------------------------------- component
@@ -216,12 +288,14 @@ export function HelpCenter({ tab, setTab, manualUrl }: { tab: Tab; setTab: (t: T
         targetRef.current = el
         el.scrollIntoView({ block: 'center', behavior: 'smooth' })
         setTimeout(() => !cancelled && setRect(el.getBoundingClientRect()), 350)
-        speech.speak(`${step.title}. ${step.text}`)
+        speech.chime('step')
+        speech.speak(narrate(tour!.topic, tour!.index, step.text, { waitClick: step.waitClick }))
       } else if (step.sel && tries++ < 15) {
         setTimeout(find, 200)
       } else {
         if (step.sel) setMissing(true)
-        speech.speak(step.sel && step.missing ? step.missing : `${step.title}. ${step.text}`)
+        speech.chime('step')
+        speech.speak(narrate(tour!.topic, tour!.index, step.sel && step.missing ? step.missing : step.text, { missing: !!(step.sel && step.missing) }))
       }
     }
     const t = setTimeout(find, step.tab && step.tab !== tab ? 300 : 60)
@@ -250,11 +324,11 @@ export function HelpCenter({ tab, setTab, manualUrl }: { tab: Tab; setTab: (t: T
     if (!step?.waitClick || !step.sel) return
     const onClick = (e: MouseEvent) => {
       const el = targetRef.current
-      if (el && e.target instanceof Node && el.contains(e.target)) setTimeout(() => go(1), 250)
+      if (el && e.target instanceof Node && el.contains(e.target)) { speech.chime('tap'); setTimeout(() => go(1), 250) }
     }
     document.addEventListener('click', onClick, true)
     return () => document.removeEventListener('click', onClick, true)
-  }, [step, go])
+  }, [step, go, speech.chime])
 
   useEffect(() => { if (!tour) return; const k = (e: KeyboardEvent) => e.key === 'Escape' && close(); document.addEventListener('keydown', k); return () => document.removeEventListener('keydown', k) }, [tour, close])
 
@@ -279,6 +353,25 @@ export function HelpCenter({ tab, setTab, manualUrl }: { tab: Tab; setTab: (t: T
               {speech.enabled ? <Volume2 size={18} /> : <VolumeX size={18} />}
             </button>
           </div>
+          {speech.enabled && speech.supported && (
+            <div className="voice-box">
+              <span className="guide-face small" aria-hidden>🌾</span>
+              <div className="voice-main">
+                <b>เสียงแนะนำ: {GUIDE_NAME}</b>
+                <div className="voice-styles">
+                  {(Object.keys(STYLES) as VoiceStyle[]).map((k) => (
+                    <button key={k} className={speech.style === k ? 'active' : ''} onClick={() => speech.setStyle(k)}>{STYLES[k].label}</button>
+                  ))}
+                </div>
+                {speech.voices.length > 1 && (
+                  <select value={speech.voice?.name ?? ''} onChange={(e) => speech.chooseVoice(e.target.value)} aria-label="เลือกเสียง">
+                    {speech.voices.map((v) => <option key={v.name} value={v.name}>{v.name}</option>)}
+                  </select>
+                )}
+              </div>
+              <button className="voice-test" onClick={() => { speech.prime(); speech.chime('step'); speech.speak(`สวัสดีค่ะ ${GUIDE_NAME}เองนะคะ เลือกหัวข้อที่อยากรู้ได้เลย เดี๋ยวพาไปทีละขั้นค่ะ`) }}><Play size={14} /> ลองฟัง</button>
+            </div>
+          )}
           {speech.enabled && speech.supported && !speech.hasThai && (
             <p className="help-note">เครื่องนี้อาจไม่มีเสียงภาษาไทย ถ้าไม่ได้ยินเสียง ให้อ่านข้อความบนจอแทน</p>
           )}
@@ -309,9 +402,13 @@ export function HelpCenter({ tab, setTab, manualUrl }: { tab: Tab; setTab: (t: T
           )}
           <div className={`tour-card tour-ui ${dockTop ? 'top' : 'bottom'}`} role="dialog" aria-live="polite">
             <div className="tour-top">
-              <span className="tour-count">{tour.topic.icon} {tour.topic.title} · ขั้นที่ {tour.index + 1}/{tour.topic.steps.length}</span>
+              <div className={`guide ${speech.speaking ? 'talking' : ''}`}>
+                <span className="guide-face" aria-hidden>🌾</span>
+                <span><b>{GUIDE_NAME}</b><small>{tour.topic.title} · ขั้นที่ {tour.index + 1}/{tour.topic.steps.length}</small></span>
+                {speech.speaking && <span className="guide-wave" aria-hidden><i /><i /><i /><i /></span>}
+              </div>
               <div>
-                <button onClick={() => speech.speak(missing && step.missing ? step.missing : `${step.title}. ${step.text}`)} aria-label="ฟังอีกครั้ง" title="ฟังอีกครั้ง" disabled={!speech.enabled}><Volume2 size={16} /></button>
+                <button onClick={() => { speech.prime(); speech.speak(narrate(tour.topic, tour.index, missing && step.missing ? step.missing : step.text, { missing: missing && !!step.missing, waitClick: step.waitClick })) }} aria-label="ฟังอีกครั้ง" title="ฟังอีกครั้ง" disabled={!speech.enabled}><Volume2 size={16} /></button>
                 <button onClick={speech.toggle} aria-label={speech.enabled ? 'ปิดเสียง' : 'เปิดเสียง'} title={speech.enabled ? 'ปิดเสียง' : 'เปิดเสียง'}>{speech.enabled ? <VolumeX size={16} /> : <Volume2 size={16} />}</button>
                 <button onClick={close} aria-label="ปิดคำแนะนำ"><X size={16} /></button>
               </div>
@@ -323,7 +420,7 @@ export function HelpCenter({ tab, setTab, manualUrl }: { tab: Tab; setTab: (t: T
             <div className="tour-actions">
               <button className="secondary" onClick={() => { speech.prime(); go(-1) }} disabled={tour.index === 0}><ChevronLeft size={16} /> ย้อนกลับ</button>
               {isLast
-                ? <button className="primary" onClick={close}>เข้าใจแล้ว ✓</button>
+                ? <button className="primary" onClick={() => { speech.chime('done'); close() }}>เข้าใจแล้ว ✓</button>
                 : <button className={step.waitClick && !missing ? 'secondary' : 'primary'} onClick={() => { speech.prime(); go(1) }}>{step.waitClick && !missing ? 'ข้าม' : 'ถัดไป'} <ChevronRight size={16} /></button>}
             </div>
           </div>
