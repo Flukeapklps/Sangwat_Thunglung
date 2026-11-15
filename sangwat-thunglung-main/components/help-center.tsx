@@ -136,9 +136,10 @@ const GUIDE_NAME = 'น้องข้าวหอม'
 
 type VoiceStyle = 'bright' | 'soft' | 'quick'
 const STYLES: Record<VoiceStyle, { label: string; rate: number; pitch: number }> = {
-  bright: { label: 'สดใส', rate: 1.08, pitch: 1.25 },
-  soft: { label: 'นุ่มนวล', rate: 0.95, pitch: 1.05 },
-  quick: { label: 'กระชับ', rate: 1.3, pitch: 1.15 },
+  // pitch stays at 1: raising it makes the built-in Thai voices sound wobbly and accented
+  bright: { label: 'ปกติ', rate: 1.0, pitch: 1 },
+  soft: { label: 'ช้าชัด', rate: 0.88, pitch: 1 },
+  quick: { label: 'เร็ว', rate: 1.15, pitch: 1 },
 }
 
 /** turns a step's instruction into friendly, varied spoken Thai */
