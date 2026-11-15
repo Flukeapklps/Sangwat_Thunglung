@@ -15,7 +15,7 @@ var ORDER_SHEET = 'ออเดอร์';
 // โฟลเดอร์ Google Drive ที่เก็บรูปสินค้า (ID จากลิงก์ drive.google.com/drive/folders/<ID>)
 var IMAGE_FOLDER_ID = '1Tva0JIfdJw6qOxY6Vj8l0FTjeUoxg9JS';
 var IMAGE_FOLDER = 'แสงวัฒน์ POS - รูปสินค้า'; // ใช้เมื่อเปิดโฟลเดอร์ด้านบนไม่ได้
-var VERSION = 4;
+var VERSION = 5;
 var WARNINGS = []; // ปัญหาที่ไม่ร้ายแรง (เช่น อัปโหลดรูปไม่ได้) ส่งกลับไปแสดงในแอป
 var DAILY_SHEET = 'สรุปรายวัน';
 var CUSTOMER_SHEET = 'สรุปตามลูกค้า';
@@ -32,17 +32,13 @@ var PRODUCT_FIELDS = {
   bagStock: ['สต็อกถุง', 'bagStock', 'stockBags', 'stock'],
   kgStock: ['สต็อกกก.', 'kgStock', 'stockKg'],
   status: ['สถานะ', 'status'],
-  cost: ['ราคาทุน', 'cost', 'baseCost'],
-  labor: ['ค่าคนงาน', 'labor', 'laborCost'],
-  freight: ['ค่าบรรทุก', 'freight', 'transportCost'],
-  unitCost: ['ต้นทุนรวม', 'unitCost', 'totalCost'],
-  kgPerBag: ['กก.ต่อถุง', 'kgPerBag', 'bagSize', 'weight'],
   img: ['รูปภาพ', 'img', 'imageUrl', 'รูป'],
 };
-var NUMBER_FIELDS = ['cost', 'labor', 'freight', 'unitCost', 'kgPerBag', 'bagPrice', 'kgPrice', 'bagStock', 'kgStock'];
+var NUMBER_FIELDS = ['bagPrice', 'kgPrice', 'bagStock', 'kgStock'];
 
+// ชีตออเดอร์: บรรทัดละ 1 รายการสินค้า (ระบบเก็บเฉพาะราคาขาย ไม่มีต้นทุน/กำไร)
 var ORDER_HEADERS = ['เลขที่ออเดอร์', 'createdAt', 'วันที่', 'ลูกค้า', 'productId', 'สินค้า', 'หน่วย', 'จำนวน',
-  'ราคา/หน่วย', 'ยอดขาย', 'ต้นทุน/หน่วย', 'ต้นทุน', 'กำไร'];
+  'ราคา/หน่วย', 'ยอดขาย'];
 
 // ------------------------------------------------------------------ entry points
 
@@ -351,12 +347,10 @@ function readOrders_() {
       o = byId[id] = { id: id, createdAt: String(r[1]), date: String(r[2]), customer: String(r[3]), items: [] };
       list.push(o);
     }
-    o.items.push({ id: String(r[4]), name: String(r[5]), unit: r[6] === 'กก.' ? 'kg' : 'bag', qty: Number(r[7]) || 0, price: Number(r[8]) || 0, cost: Number(r[10]) || 0 });
+    o.items.push({ id: String(r[4]), name: String(r[5]), unit: r[6] === 'กก.' ? 'kg' : 'bag', qty: Number(r[7]) || 0, price: Number(r[8]) || 0 });
   });
   list.forEach(function (o) {
     o.total = round2_(o.items.reduce(function (s, i) { return s + i.price * i.qty; }, 0));
-    o.cost = round2_(o.items.reduce(function (s, i) { return s + i.cost * i.qty; }, 0));
-    o.profit = round2_(o.total - o.cost);
   });
   return list.sort(function (a, b) { return a.createdAt < b.createdAt ? 1 : -1; });
 }
@@ -371,9 +365,9 @@ function upsertOrders_(orders, deductStock) {
   orders.forEach(function (o) {
     if (!o || !o.id || existing[o.id]) return; // บันทึกซ้ำไม่ได้
     (o.items || []).forEach(function (i) {
-      var qty = Number(i.qty) || 0, price = Number(i.price) || 0, cost = Number(i.cost) || 0;
+      var qty = Number(i.qty) || 0, price = Number(i.price) || 0;
       rows.push([o.id, o.createdAt, o.date || String(o.createdAt).slice(0, 10), o.customer, i.id, i.name, i.unit === 'kg' ? 'กก.' : 'ถุง', qty,
-        price, round2_(price * qty), cost, round2_(cost * qty), round2_((price - cost) * qty)]);
+        price, round2_(price * qty)]);
     });
     if (deductStock) adjustStock_(o.items || [], -1);
   });
@@ -407,16 +401,16 @@ function rebuildSummaries_() {
   var customers = {};
   orders.forEach(function (o) {
     var dk = o.date || (o.createdAt ? localDate_(o.createdAt) : '');
-    var d = daily[dk] || (daily[dk] = { key: dk, orders: 0, revenue: 0, cost: 0, profit: 0 });
-    var c = customers[o.customer] || (customers[o.customer] = { key: o.customer, orders: 0, revenue: 0, cost: 0, profit: 0 });
-    [d, c].forEach(function (s) { s.orders++; s.revenue += o.total; s.cost += o.cost; s.profit += o.profit; });
+    var d = daily[dk] || (daily[dk] = { key: dk, orders: 0, revenue: 0 });
+    var c = customers[o.customer] || (customers[o.customer] = { key: o.customer, orders: 0, revenue: 0 });
+    [d, c].forEach(function (s) { s.orders++; s.revenue += o.total; });
   });
 
-  writeTable_(ss, DAILY_SHEET, ['วันที่', 'จำนวนออเดอร์', 'ยอดขาย', 'ต้นทุน', 'กำไร'],
-    Object.keys(daily).sort().reverse().map(function (k) { var s = daily[k]; return [s.key, s.orders, round2_(s.revenue), round2_(s.cost), round2_(s.profit)]; }));
-  writeTable_(ss, CUSTOMER_SHEET, ['ลูกค้า', 'จำนวนออเดอร์', 'ยอดขาย', 'ต้นทุน', 'กำไร'],
+  writeTable_(ss, DAILY_SHEET, ['วันที่', 'จำนวนออเดอร์', 'ยอดขาย'],
+    Object.keys(daily).sort().reverse().map(function (k) { var s = daily[k]; return [s.key, s.orders, round2_(s.revenue)]; }));
+  writeTable_(ss, CUSTOMER_SHEET, ['ลูกค้า', 'จำนวนออเดอร์', 'ยอดซื้อรวม'],
     Object.keys(customers).map(function (k) { return customers[k]; }).sort(function (a, b) { return b.revenue - a.revenue; })
-      .map(function (s) { return [s.key, s.orders, round2_(s.revenue), round2_(s.cost), round2_(s.profit)]; }));
+      .map(function (s) { return [s.key, s.orders, round2_(s.revenue)]; }));
 }
 
 function writeTable_(ss, name, headers, rows) {
@@ -427,7 +421,7 @@ function writeTable_(ss, name, headers, rows) {
   sheet.getRange('A:A').setNumberFormat('@');
   if (rows.length) {
     sheet.getRange(2, 1, rows.length, headers.length).setValues(rows);
-    sheet.getRange(2, 3, rows.length, 3).setNumberFormat('#,##0.00');
+    sheet.getRange(2, 3, rows.length, 1).setNumberFormat('#,##0.00');
   }
 }
 

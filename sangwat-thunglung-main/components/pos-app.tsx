@@ -7,8 +7,8 @@ import {
 } from 'lucide-react'
 import {
   type Cart, categoryOf, compressImage, dailySummary, type DateRange, DEFAULT_CATEGORY, formatDateKey, formatDateTime,
-  inRange, kgCost, mergeRemote, money, normalizeOrder, normalizeProduct, num, type Order, type OrderItem, type Product,
-  imageCandidates, readStorage, round2, shiftDays, stockOf, summarize, todayKey, totalStock, type Unit, unitCostOf,
+  inRange, mergeRemote, money, normalizeOrder, normalizeProduct, num, type Order, type OrderItem, type Product,
+  imageCandidates, readStorage, round2, shiftDays, stockOf, summarize, todayKey, totalStock, type Unit,
   unitLabel, unitPrice, withStatus, writeStorage,
 } from '@/lib/pos'
 import { type Diagnosis, diagnoseSheet, fetchSheet, postSheet, type SheetAction, type SheetData, type SheetMode, SheetRejected, withDate } from '@/lib/sync'
@@ -265,7 +265,7 @@ export default function PosApp() {
       const p = productById.get(id)
       if (!p) continue
       for (const unit of ['bag', 'kg'] as Unit[]) {
-        if (q[unit] > 0) items.push({ id, name: p.name, unit, qty: q[unit], price: unitPrice(p, unit), cost: round2(unitCostOf(p, unit)) })
+        if (q[unit] > 0) items.push({ id, name: p.name, unit, qty: q[unit], price: unitPrice(p, unit) })
       }
     }
     return items
@@ -285,7 +285,7 @@ export default function PosApp() {
 
   const customerTotals = (name: string, list = orders) => {
     const own = list.filter((o) => o.customer === name)
-    return { orders: own.length, revenue: own.reduce((s, o) => s + o.total, 0), profit: own.reduce((s, o) => s + o.profit, 0) }
+    return { orders: own.length, revenue: own.reduce((s, o) => s + o.total, 0) }
   }
 
   const submitOrder = () => {
@@ -299,8 +299,7 @@ export default function PosApp() {
     if (shortage) return alert(`สต็อก "${shortage.name}" ไม่เพียงพอ`)
 
     const total = round2(cartItems.reduce((s, i) => s + i.price * i.qty, 0))
-    const cost = round2(cartItems.reduce((s, i) => s + i.cost * i.qty, 0))
-    const order: Order = { id: `POS-${Date.now()}`, customer: name, createdAt: new Date().toISOString(), items: cartItems, total, cost, profit: round2(total - cost) }
+    const order: Order = { id: `POS-${Date.now()}`, customer: name, createdAt: new Date().toISOString(), items: cartItems, total }
 
     setOrders((xs) => [order, ...xs])
     // deduct stock immediately; status flips to "out of stock" automatically when it reaches 0
@@ -391,12 +390,12 @@ export default function PosApp() {
 
   const openOrder = (o: Order) => setDetail({ order: o })
 
-  const titles: Record<Tab, string> = { overview: 'ภาพรวมร้านค้า', products: 'สินค้า & สต็อก', orders: 'สร้างออเดอร์', insights: 'ยอดขาย & กำไร' }
+  const titles: Record<Tab, string> = { overview: 'ภาพรวมร้านค้า', products: 'สินค้า & สต็อก', orders: 'สร้างออเดอร์', insights: 'ยอดขาย' }
   const nav: [Tab, string, typeof LayoutDashboard][] = [
     ['overview', 'ภาพรวม', LayoutDashboard],
     ['products', 'สินค้า & สต็อก', Package],
     ['orders', 'สร้างออเดอร์', ShoppingCart],
-    ['insights', 'ยอดขาย & กำไร', BarChart3],
+    ['insights', 'ยอดขาย', BarChart3],
   ]
   const syncText = SYNC_TEXT[sync]
 
@@ -522,7 +521,7 @@ function OrderRow({ o, onOpen }: { o: Order; onOpen: (o: Order) => void }) {
     <button className="feed-item clickable" onClick={() => onOpen(o)}>
       <span className="feed-avatar">{o.customer[0]}</span>
       <span><b>{o.customer}</b><small>{o.items.length} รายการ · {formatDateTime(o.createdAt)}</small></span>
-      <span className="feed-amount"><strong>฿{money(o.total)}</strong><small className={o.profit >= 0 ? 'positive' : 'negative'}>กำไร ฿{money(o.profit)}</small></span>
+      <span className="feed-amount"><strong>฿{money(o.total)}</strong></span>
       <ChevronRight size={16} />
     </button>
   )
@@ -570,7 +569,6 @@ function Overview({ orders, products, sync, go, onAddProduct, onOpenOrder, clear
 }) {
   const today = orders.filter((o) => inRange(o.createdAt, { from: todayKey(), to: todayKey() }))
   const todayRevenue = today.reduce((s, o) => s + o.total, 0)
-  const todayProfit = today.reduce((s, o) => s + o.profit, 0)
   const outOfStock = products.filter((p) => p.status === 'out_of_stock').length
   return <>
     <section className="hero">
@@ -583,8 +581,8 @@ function Overview({ orders, products, sync, go, onAddProduct, onOpenOrder, clear
     </section>
     <div className="stats">
       <Stat label="ยอดขายวันนี้" value={`฿${money(todayRevenue)}`} sub={`${today.length} ออเดอร์`} accent="#d6a84a" />
-      <Stat label="กำไรวันนี้" value={`฿${money(todayProfit)}`} sub="ยอดขาย - ต้นทุน" accent="#55aa73" />
-      <Stat label="ยอดขายรวม" value={`฿${money(orders.reduce((s, o) => s + o.total, 0))}`} sub={`กำไรรวม ฿${money(orders.reduce((s, o) => s + o.profit, 0))}`} accent="#e8c875" />
+      <Stat label="ออเดอร์วันนี้" value={String(today.length)} sub={`เฉลี่ย ฿${money(today.length ? todayRevenue / today.length : 0)} / ออเดอร์`} accent="#55aa73" />
+      <Stat label="ยอดขายรวม" value={`฿${money(orders.reduce((s, o) => s + o.total, 0))}`} sub={`ทั้งหมด ${orders.length} ออเดอร์`} accent="#e8c875" />
       <Stat label="สินค้าทั้งหมด" value={products.length.toString()} sub={outOfStock ? `สินค้าหมด ${outOfStock} รายการ` : 'มีสินค้าครบ'} accent="#8a9aa8" />
     </div>
     <div className="section-row">
@@ -683,7 +681,6 @@ function Orders({ products, categories, cart, cartItems, cartTotal, setQty, cust
   customer: string; setCustomer: (v: string) => void; customers: string[]; clearCart: () => void; submit: () => void
 }) {
   const f = useCategoryFilter(products, categories)
-  const cartCost = cartItems.reduce((s, i) => s + i.cost * i.qty, 0)
   return (
     <div className="order-layout">
       <section>
@@ -725,7 +722,6 @@ function Orders({ products, categories, cart, cartItems, cartTotal, setQty, cust
         ))}
         {!cartItems.length && <p className="empty">ยังไม่ได้เลือกสินค้า</p>}
         <div className="cart-total"><span>ยอดรวม</span><strong>฿{money(cartTotal)}</strong></div>
-        {cartItems.length > 0 && <div className="cart-profit"><span>กำไรโดยประมาณ</span><b>฿{money(cartTotal - cartCost)}</b></div>}
         <button className="primary full" onClick={submit} disabled={!cartItems.length}>ส่งออเดอร์ <ShoppingCart size={17} /></button>
       </aside>
     </div>
@@ -757,8 +753,8 @@ function Insights({ orders, onOpenOrder, onDelete, onReport }: {
   const [selectedCustomer, setSelectedCustomer] = useState<string | null>(null)
   const list = useMemo(() => orders.filter((o) => inRange(o.createdAt, range)), [orders, range])
   const revenue = list.reduce((s, o) => s + o.total, 0)
-  const cost = list.reduce((s, o) => s + o.cost, 0)
-  const profit = revenue - cost
+  const soldBags = list.reduce((s, o) => s + o.items.filter((i) => i.unit === 'bag').reduce((a, i) => a + i.qty, 0), 0)
+  const soldKg = list.reduce((s, o) => s + o.items.filter((i) => i.unit === 'kg').reduce((a, i) => a + i.qty, 0), 0)
   const days = useMemo(() => dailySummary(list), [list])
   const byCustomer = useMemo(() => summarize(list, (o) => o.customer), [list])
   const maxCustomer = Math.max(1, ...byCustomer.map((c) => c.revenue))
@@ -795,15 +791,15 @@ function Insights({ orders, onOpenOrder, onDelete, onReport }: {
 
     <div className="stats">
       <Stat label="ยอดขายรวม" value={`฿${money(revenue)}`} sub={label} accent="#d6a84a" />
-      <Stat label="ต้นทุนรวม" value={`฿${money(cost)}`} sub="จากรายการขาย" accent="#e8c875" />
-      <Stat label="กำไรสุทธิ" value={`฿${money(profit)}`} sub={`อัตรากำไร ${money(revenue ? (profit / revenue) * 100 : 0)}%`} accent="#55aa73" />
-      <Stat label="จำนวนออเดอร์" value={String(list.length)} sub={`เฉลี่ย ฿${money(list.length ? revenue / list.length : 0)} / ออเดอร์`} accent="#8a9aa8" />
+      <Stat label="จำนวนออเดอร์" value={String(list.length)} sub={`เฉลี่ย ฿${money(list.length ? revenue / list.length : 0)} / ออเดอร์`} accent="#55aa73" />
+      <Stat label="ขายไปแล้ว" value={`${money(soldBags)} ถุง`} sub={`และ ${money(soldKg)} กก.`} accent="#e8c875" />
+      <Stat label="ลูกค้า" value={String(byCustomer.length)} sub="คนที่ซื้อในช่วงนี้" accent="#8a9aa8" />
     </div>
 
     <div className="insights-grid">
       <div className="panel insights-panel">
         <div className="panel-title"><div><span className="section-kicker">DAILY SUMMARY</span><h3>สรุปรายวัน</h3></div></div>
-        {days.length > 0 && <div className="insight-head day"><span>วันที่</span><span>ออเดอร์</span><span>ยอดขาย</span><span>กำไร</span><span /></div>}
+        {days.length > 0 && <div className="insight-head day"><span>วันที่</span><span>ออเดอร์</span><span>ยอดขาย</span><span /></div>}
         {days.map((d) => (
           <div className={`insight-row day ${singleDay && range.from === d.key ? 'selected' : ''}`} key={d.key}>
             <button className="day-link" onClick={() => setDay(d.key)} title="ดูออเดอร์ของวันนี้">
@@ -811,7 +807,6 @@ function Insights({ orders, onOpenOrder, onDelete, onReport }: {
             </button>
             <span className="insight-num">{d.orders}</span>
             <strong className="insight-num">฿{money(d.revenue)}</strong>
-            <strong className={`insight-num ${d.profit >= 0 ? 'positive' : 'negative'}`}>฿{money(d.profit)}</strong>
             <button className="icon-btn danger" aria-label={`ลบออเดอร์วันที่ ${d.key}`} title="ลบออเดอร์ของวันนี้" onClick={() => onDelete(list.filter((o) => inRange(o.createdAt, { from: d.key, to: d.key })), `ออเดอร์วันที่ ${formatDateKey(d.key)}`)}><Trash2 size={14} /></button>
           </div>
         ))}
@@ -819,14 +814,13 @@ function Insights({ orders, onOpenOrder, onDelete, onReport }: {
       </div>
       <div className="panel insights-panel">
         <div className="panel-title"><div><span className="section-kicker">CUSTOMER SUMMARY</span><h3>สรุปตามลูกค้า</h3></div></div>
-        {byCustomer.length > 0 && <div className="insight-head"><span>ลูกค้า</span><span>ออเดอร์</span><span>ยอดขาย</span><span>กำไร</span></div>}
+        {byCustomer.length > 0 && <div className="insight-head"><span>ลูกค้า</span><span>ออเดอร์</span><span>ยอดซื้อ</span></div>}
         {byCustomer.map((c) => (
           <button className={`insight-row clickable ${selectedCustomer === c.key ? 'selected' : ''}`} key={c.key} onClick={() => setSelectedCustomer(selectedCustomer === c.key ? null : c.key)}>
             <span className="feed-avatar">{c.key[0]}</span>
             <span className="insight-name"><b>{c.key}</b><span className="bar"><i style={{ width: `${(c.revenue / maxCustomer) * 100}%` }} /></span></span>
             <span className="insight-num">{c.orders}</span>
             <strong className="insight-num">฿{money(c.revenue)}</strong>
-            <strong className={`insight-num ${c.profit >= 0 ? 'positive' : 'negative'}`}>฿{money(c.profit)}</strong>
           </button>
         ))}
         {!list.length && <p className="empty">ไม่มีออเดอร์ในช่วงวันที่นี้</p>}
@@ -862,7 +856,7 @@ function DeleteOrdersModal({ request, onCancel, onConfirm }: { request: DeleteRe
           <input type="checkbox" checked={restock} onChange={(e) => setRestock(e.target.checked)} />
           <span><b>คืนสินค้ากลับเข้าสต็อก</b><small>เลือกเมื่อออเดอร์ถูกยกเลิก / ลูกค้าไม่ได้รับของจริง ถ้าแค่ล้างข้อมูลเก่าที่ขายไปแล้ว ไม่ต้องเลือก</small></span>
         </label>
-        <p className="muted">ยอดขายและกำไรของออเดอร์เหล่านี้จะถูกลบออกจากรายงานด้วย และย้อนกลับไม่ได้ (แนะนำให้ดาวน์โหลด Excel เก็บไว้ก่อน)</p>
+        <p className="muted">ยอดขายของออเดอร์เหล่านี้จะถูกลบออกจากรายงานด้วย และย้อนกลับไม่ได้ (แนะนำให้ดาวน์โหลด Excel เก็บไว้ก่อน)</p>
         <div className="modal-actions">
           <button className="secondary" onClick={onCancel}>ยกเลิก</button>
           <button className="primary danger-fill" onClick={() => onConfirm(restock)}><Trash2 size={16} /> ลบ {request.orders.length} ออเดอร์</button>
@@ -955,12 +949,12 @@ function SheetSettingsModal({ url, defaultUrl, issue, sync, syncText, lastSynced
 
 // ---------------------------------------------------------------- product modal
 
-const NUMBER_FIELDS = ['cost', 'labor', 'freight', 'kgPerBag', 'bagPrice', 'kgPrice', 'bagStock', 'kgStock'] as const
+const NUMBER_FIELDS = ['bagPrice', 'kgPrice', 'bagStock', 'kgStock'] as const
 type NumberField = (typeof NUMBER_FIELDS)[number]
 type TextField = 'name' | 'brand' | 'category' | 'img'
 
 function ProductModal({ value, categories, onClose, onSave }: { value?: Product; categories: string[]; onClose: () => void; onSave: (p: Product) => void }) {
-  const base: Product = value || { id: `p-${Date.now()}`, name: '', brand: '', category: DEFAULT_CATEGORY, img: '', cost: 0, labor: 0, freight: 0, unitCost: 0, kgPerBag: 0, bagPrice: 0, kgPrice: 0, bagStock: 0, kgStock: 0 }
+  const base: Product = value || { id: `p-${Date.now()}`, name: '', brand: '', category: DEFAULT_CATEGORY, img: '', bagPrice: 0, kgPrice: 0, bagStock: 0, kgStock: 0 }
   const [text, setText] = useState<Record<TextField, string>>({ name: base.name || '', brand: base.brand || '', category: base.category || '', img: base.img || '' })
   // numbers are edited as strings so values like "12.5" can be typed naturally
   const [nums, setNums] = useState<Record<NumberField, string>>(() => Object.fromEntries(NUMBER_FIELDS.map((k) => [k, num(base[k]) ? String(base[k]) : ''])) as Record<NumberField, string>)
@@ -979,7 +973,6 @@ function ProductModal({ value, categories, onClose, onSave }: { value?: Product;
     img: text.img.trim(),
     ...(Object.fromEntries(NUMBER_FIELDS.map((k) => [k, Math.max(0, num(nums[k]))])) as Record<NumberField, number>),
   }
-  draft.unitCost = round2(draft.cost + draft.labor + draft.freight)
 
   const uploadImage = async (file?: File) => {
     if (!file) return
@@ -1035,12 +1028,6 @@ function ProductModal({ value, categories, onClose, onSave }: { value?: Product;
           <label>หมวดหมู่<input value={text.category} onChange={(e) => setT('category', e.target.value)} placeholder="เช่น ข้าวเหนียว" list="category-list" /></label>
           <datalist id="category-list">{categories.map((c) => <option key={c} value={c} />)}</datalist>
           <label className="wide">รูปภาพ URL / Drive<input value={isDataUrl ? '(รูปที่อัปโหลดจากเครื่อง)' : text.img} readOnly={isDataUrl} onChange={(e) => setT('img', e.target.value)} placeholder="https://..." /></label>
-          {numberInput('cost', 'ราคาทุน / ถุง')}
-          {numberInput('labor', 'ค่าคนงาน / ถุง')}
-          {numberInput('freight', 'ค่าบรรทุก / ถุง')}
-          <label>ต้นทุนรวม / ถุง<input value={money(draft.unitCost)} readOnly /></label>
-          {numberInput('kgPerBag', 'น้ำหนัก (กก. / ถุง)')}
-          <label>ต้นทุน / กก.<input value={money(kgCost(draft))} readOnly /></label>
           {numberInput('bagPrice', 'ราคาขาย / ถุง')}
           {numberInput('kgPrice', 'ราคาขาย / กก.')}
           {numberInput('bagStock', 'สต็อก / ถุง')}

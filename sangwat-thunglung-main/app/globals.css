@@ -81,3 +81,9 @@ button:disabled{opacity:.5;cursor:not-allowed}
 .notice.error{background:#fbefec;border-color:#efc7bd;color:#9a4532;white-space:pre-line}
 .diag-box{border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:14px}.diag-head{display:flex;justify-content:space-between;align-items:center;gap:10px}.diag-head b{font-size:13px}.diag-head button{padding:7px 11px}
 .diagnosis{list-style:none;padding:0;margin:12px 0 0;display:grid;gap:8px}.diagnosis li{display:flex;gap:9px;font-size:12px;line-height:1.5}.diagnosis li>b{flex:none;width:18px;height:18px;border-radius:50%;display:grid;place-items:center;font-size:11px}.diagnosis li.ok>b{background:#e0f0e2;color:#3f8a5a}.diagnosis li.bad>b{background:#f9e4df;color:#b4553f}.diagnosis small{display:block;color:#8b948e;font-size:11px}.diagnosis .bad small{color:#a1574a}
+/* ---- sales-only tables (no cost / profit columns) ---- */
+.insight-head{grid-template-columns:1fr 60px 110px}.insight-row{grid-template-columns:30px 1fr 60px 110px}
+.insight-head.day{grid-template-columns:1fr 60px 110px 28px}.insight-row.day{grid-template-columns:1fr 60px 110px 28px}
+.summary-grid strong.summary-text{font-size:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(max-width:520px){.insight-row{grid-template-columns:30px 1fr 40px 90px}.insight-row>span.insight-num{display:block}.insight-row>strong.insight-num:last-child{grid-column:auto}
+.insight-row.day{grid-template-columns:1fr 40px 90px 28px}.insight-row.day>span.insight-num{display:block}}

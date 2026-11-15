@@ -9,14 +9,9 @@ export type Product = {
   brand?: string
   category?: string
   img?: string
-  cost: number
-  labor: number
-  freight: number
-  /** cost per bag = cost + labor + freight */
-  unitCost: number
-  /** kilograms in one bag – used to work out the cost of selling by kg */
-  kgPerBag?: number
+  /** selling price per bag */
   bagPrice: number
+  /** selling price per kg */
   kgPrice: number
   bagStock: number
   kgStock: number
@@ -32,8 +27,6 @@ export type OrderItem = {
   qty: number
   /** selling price per unit */
   price: number
-  /** cost per unit */
-  cost: number
 }
 
 export type Order = {
@@ -41,9 +34,8 @@ export type Order = {
   customer: string
   createdAt: string
   items: OrderItem[]
+  /** total sales of the order */
   total: number
-  cost: number
-  profit: number
 }
 
 export type Cart = Record<string, { bag: number; kg: number }>
@@ -74,34 +66,16 @@ export function withStatus(p: Product): Product {
   return { ...p, bagStock, kgStock, status: bagStock + kgStock > 0 ? 'in_stock' : 'out_of_stock' }
 }
 
-/** Cost of one kilogram. Uses kg-per-bag if known, otherwise the bag/kg price ratio. */
-export function kgCost(p: Product) {
-  if (num(p.kgPerBag) > 0) return num(p.unitCost) / num(p.kgPerBag)
-  if (num(p.bagPrice) > 0 && num(p.kgPrice) > 0) return (num(p.unitCost) * num(p.kgPrice)) / num(p.bagPrice)
-  return 0
-}
-
 export const unitPrice = (p: Product, u: Unit) => (u === 'bag' ? num(p.bagPrice) : num(p.kgPrice))
-export const unitCostOf = (p: Product, u: Unit) => (u === 'bag' ? num(p.unitCost) : kgCost(p))
 export const stockOf = (p: Product, u: Unit) => (u === 'bag' ? num(p.bagStock) : num(p.kgStock))
 
 export function normalizeProduct(raw: any): Product {
-  const cost = num(raw.cost ?? raw.baseCost)
-  const labor = num(raw.labor ?? raw.laborCost)
-  const freight = num(raw.freight ?? raw.transportCost)
-  const rawUnitCost = raw.unitCost ?? raw.totalCost
   return withStatus({
     id: String(raw.id ?? '').trim() || `gs-${String(raw.name ?? raw.productName ?? '').trim()}`,
     name: String(raw.name ?? raw.productName ?? '').trim(),
     brand: String(raw.brand ?? ''),
     category: String(raw.category ?? raw.type ?? '').trim() || DEFAULT_CATEGORY,
     img: String(raw.img ?? raw.imageUrl ?? ''),
-    cost,
-    labor,
-    freight,
-    // an empty / zero unitCost column falls back to cost + labor + freight
-    unitCost: num(rawUnitCost) > 0 ? num(rawUnitCost) : cost + labor + freight,
-    kgPerBag: num(raw.kgPerBag ?? raw.bagSize ?? raw.weight),
     bagPrice: num(raw.bagPrice ?? raw.retailPrice),
     kgPrice: num(raw.kgPrice ?? raw.pricePerKg),
     bagStock: num(raw.bagStock ?? raw.stockBags ?? raw.stock),
@@ -117,18 +91,14 @@ export function normalizeOrder(raw: any): Order {
     unit: i.unit === 'kg' ? 'kg' : 'bag',
     qty: num(i.qty),
     price: num(i.price),
-    cost: num(i.cost),
   }))
   const total = raw.total !== undefined ? num(raw.total) : items.reduce((s, i) => s + i.price * i.qty, 0)
-  const cost = raw.cost !== undefined ? num(raw.cost) : items.reduce((s, i) => s + i.cost * i.qty, 0)
   return {
     id: String(raw.id ?? `POS-${Date.now()}`),
     customer: String(raw.customer ?? '').trim() || 'ลูกค้าทั่วไป',
     createdAt: String(raw.createdAt ?? new Date().toISOString()),
     items,
     total: round2(total),
-    cost: round2(cost),
-    profit: round2(total - cost),
   }
 }
 
@@ -219,17 +189,15 @@ export function writeStorage(key: string, value: unknown): boolean {
   }
 }
 
-export type Summary = { key: string; orders: number; revenue: number; cost: number; profit: number }
+export type Summary = { key: string; orders: number; revenue: number }
 
 export function summarize(orders: Order[], keyOf: (o: Order) => string): Summary[] {
   const map = new Map<string, Summary>()
   for (const o of orders) {
     const key = keyOf(o)
-    const s = map.get(key) || { key, orders: 0, revenue: 0, cost: 0, profit: 0 }
+    const s = map.get(key) || { key, orders: 0, revenue: 0 }
     s.orders += 1
     s.revenue += o.total
-    s.cost += o.cost
-    s.profit += o.profit
     map.set(key, s)
   }
   return [...map.values()].sort((a, b) => b.revenue - a.revenue)

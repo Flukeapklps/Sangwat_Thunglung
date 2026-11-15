@@ -84,14 +84,13 @@ export function OrderDetailModal({
   onDelete,
 }: {
   order: Order
-  customerTotals?: { orders: number; revenue: number; profit: number }
+  customerTotals?: { orders: number; revenue: number }
   justCreated?: boolean
   onClose: () => void
   onDelete?: (o: Order) => void
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const [busy, setBusy] = useState(false)
-  const margin = order.total > 0 ? (order.profit / order.total) * 100 : 0
 
   const download = async () => {
     if (!ref.current) return
@@ -118,13 +117,13 @@ export function OrderDetailModal({
         </div>
 
         <div className="summary-grid">
-          <div><span>ยอดขาย</span><strong>฿{money(order.total)}</strong></div>
-          <div><span>ต้นทุน</span><strong>฿{money(order.cost)}</strong></div>
-          <div className={order.profit >= 0 ? 'positive' : 'negative'}><span>กำไรสุทธิ</span><strong>฿{money(order.profit)}</strong><small>{money(margin)}%</small></div>
+          <div><span>ยอดรวมออเดอร์นี้</span><strong>฿{money(order.total)}</strong></div>
+          <div><span>จำนวนรายการ</span><strong>{order.items.length}</strong></div>
+          <div><span>ลูกค้า</span><strong className="summary-text">{order.customer}</strong></div>
         </div>
         {customerTotals && (
           <p className="muted customer-totals">
-            ยอดสะสมของ <b>{order.customer}</b>: {customerTotals.orders} ออเดอร์ · ยอดขาย ฿{money(customerTotals.revenue)} · กำไร ฿{money(customerTotals.profit)}
+            ยอดสะสมของ <b>{order.customer}</b>: {customerTotals.orders} ออเดอร์ · ยอดซื้อรวม ฿{money(customerTotals.revenue)}
           </p>
         )}
 
