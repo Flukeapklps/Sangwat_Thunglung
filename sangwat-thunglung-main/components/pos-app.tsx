@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  BarChart3, CalendarDays, ChevronLeft, ChevronRight, CirclePlus, Cloud, Download, Edit3, FileSpreadsheet, FileUp, ImageOff,
+  BarChart3, BookOpen, CalendarDays, ChevronLeft, ChevronRight, CirclePlus, Cloud, Download, Edit3, FileSpreadsheet, FileUp, ImageOff,
   LayoutDashboard, Minus, Package, PackagePlus, Plus, RefreshCw, Search, Settings, ShoppingCart, Store, Trash2, Upload, X,
 } from 'lucide-react'
 import {
@@ -18,6 +18,7 @@ import { OrderDetailModal } from '@/components/order-detail'
 const DEFAULT_SHEET_URL = 'https://script.google.com/macros/s/AKfycbxF0l9Njl_DsAZOwyfvh80cRFBron_v-SvsMrkpA1ERQrSQ6RXA68ljqAUFanGcW88WDg/exec'
 // earlier sheet URLs: devices still pointing at these are moved to the default automatically
 const RETIRED_SHEET_URLS = ['https://script.google.com/macros/s/AKfycbwzkCcKnFFNy14eRcWJbv2aXXmiol8dK1eJg5r0pMdaKAhYbpgq6ugFoGcLX3K3qKJq/exec']
+const MANUAL_URL = `${process.env.NEXT_PUBLIC_BASE_PATH || ''}/manual.pdf`
 const SETUP_GUIDE_URL = 'https://github.com/Flukeapklps/Sangwat_Thunglung/blob/main/google-apps-script/README.md'
 const LOGO_URL = 'https://hebbkx1anhila5yf.public.blob.vercel-storage.com/sangwat%20logo-QtbMkseg5dRbmauJvFdCVl767RO672.png'
 const HIDDEN_STARTER_NAMES = new Set(['ข้าวหอมมะลิ 5 กก.', 'ข้าวขาวเสาไห้ 5 กก.', 'ข้าวเหนียวเขี้ยวงู 5 กก.', 'ข้าวกล้องหอมมะลิ 1 กก.', 'ข้าวไรซ์เบอร์รี่ 1 กก.'])
@@ -556,6 +557,7 @@ function ShopMenu({ open, setOpen, sync, syncText, productCount, orderCount, onS
           <button role="menuitem" onClick={run(onReport)}><FileSpreadsheet size={16} /> ดาวน์โหลดรายงาน Excel</button>
           <button role="menuitem" onClick={run(onBackup)}><Download size={16} /> สำรองข้อมูล (ไฟล์ .json)</button>
           <button role="menuitem" onClick={run(onImport)}><FileUp size={16} /> กู้คืนจากไฟล์สำรอง</button>
+          <a role="menuitem" className="menu-link" href={MANUAL_URL} target="_blank" rel="noreferrer" onClick={() => setOpen(false)}><BookOpen size={16} /> คู่มือการใช้งาน (PDF)</a>
         </div>
       )}
     </div>

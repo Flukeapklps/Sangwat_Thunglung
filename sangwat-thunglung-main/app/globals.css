@@ -87,3 +87,7 @@ button:disabled{opacity:.5;cursor:not-allowed}
 .summary-grid strong.summary-text{font-size:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media(max-width:520px){.insight-row{grid-template-columns:30px 1fr 40px 90px}.insight-row>span.insight-num{display:block}.insight-row>strong.insight-num:last-child{grid-column:auto}
 .insight-row.day{grid-template-columns:1fr 40px 90px 28px}.insight-row.day>span.insight-num{display:block}}
+/* order rows must fit narrow phones: bag + kg controls share the row width */
+.order-layout>section{min-width:0}
+@media(max-width:520px){.order-layout{grid-template-columns:minmax(0,1fr)}.order-product{gap:8px}.unit-qty{flex:1 1 110px;min-width:0}.qty{gap:4px}.qty input{width:42px;padding:6px 2px}.qty button{width:30px;height:30px}}
+.shop-menu-pop a.menu-link{display:flex;align-items:center;gap:10px;padding:10px 8px;border-radius:8px;color:#315e49;font-size:12px;font-weight:600;text-decoration:none;border-top:1px solid var(--line);margin-top:4px}.shop-menu-pop a.menu-link:hover{background:#f4f6f1}
