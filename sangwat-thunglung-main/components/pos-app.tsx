@@ -13,6 +13,7 @@ import {
 } from '@/lib/pos'
 import { type Diagnosis, diagnoseSheet, fetchSheet, postSheet, type SheetAction, type SheetData, type SheetMode, SheetRejected, withDate } from '@/lib/sync'
 import { OrderDetailModal } from '@/components/order-detail'
+import { HelpCenter } from '@/components/help-center'
 
 // the shop's shared Google Sheet – every device connects here automatically
 const DEFAULT_SHEET_URL = 'https://script.google.com/macros/s/AKfycbxF0l9Njl_DsAZOwyfvh80cRFBron_v-SvsMrkpA1ERQrSQ6RXA68ljqAUFanGcW88WDg/exec'
@@ -474,6 +475,7 @@ export default function PosApp() {
       {modal !== false && <ProductModal value={modal || undefined} categories={categories} onClose={() => setModal(false)} onSave={saveProduct} />}
       {detail && <OrderDetailModal order={detail.order} justCreated={detail.justCreated} customerTotals={customerTotals(detail.order.customer)} onClose={() => setDetail(null)} onDelete={detail.justCreated ? undefined : (o) => askDelete([o], `ออเดอร์ ${o.id} (${o.customer})`)} />}
       {deleteRequest && <DeleteOrdersModal request={deleteRequest} onCancel={() => setDeleteRequest(null)} onConfirm={(restock) => deleteOrders(deleteRequest.orders, restock)} />}
+      {hydrated && <HelpCenter tab={tab} setTab={setTab} manualUrl={MANUAL_URL} />}
       {sheetOpen && <SheetSettingsModal url={sheetUrl} defaultUrl={DEFAULT_SHEET_URL} issue={sheetIssue} sync={sync} syncText={syncText} lastSynced={lastSynced} onClose={() => setSheetOpen(false)} onSave={changeSheetUrl} onSync={() => syncNow()} />}
     </div>
   )
@@ -535,7 +537,8 @@ function ShopMenu({ open, setOpen, sync, syncText, productCount, orderCount, onS
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!open) return
-    const onDown = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false) }
+    // clicks inside the help tour must not close the menu the tour is pointing at
+    const onDown = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node) && !(e.target as Element)?.closest?.('.tour-ui')) setOpen(false) }
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
     document.addEventListener('mousedown', onDown)
     document.addEventListener('keydown', onKey)
