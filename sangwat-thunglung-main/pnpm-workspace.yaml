@@ -6,3 +6,10 @@ minimumReleaseAgeExclude:
 
 allowBuilds:
   core-js: false
+
+overrides:
+  dompurify: '>=3.5.0'
+  nanoid@<3.3.18: '^3.3.18'
+  browserslist: '>=4.28.7'
+  baseline-browser-mapping: '>=2.11.0'
+  source-map-js: '>=1.2.2'
