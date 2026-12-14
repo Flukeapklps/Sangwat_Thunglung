@@ -31,7 +31,7 @@ export function itemsFromLines(lines: EditLine[], products: Product[]): OrderIte
 const lineProblem = (l: EditLine) =>
   !l.productId && !l.name.trim() ? 'ใส่ชื่อสินค้า' : !(l.qty > 0) ? 'ใส่จำนวน' : !(l.price > 0) ? 'ใส่ราคา' : ''
 
-export function BillEditor({ title, subtitle, products, customers, initialCustomer, initialLines, statedTotal, image, rawText, saveLabel, onSave, onCancel, onDelete }: {
+export function BillEditor({ title, subtitle, products, customers, initialCustomer, initialLines, statedTotal, image, rawText, rawOpen, saveLabel, onSave, onCancel, onDelete }: {
   title: string
   subtitle?: string
   products: Product[]
@@ -42,6 +42,8 @@ export function BillEditor({ title, subtitle, products, customers, initialCustom
   statedTotal?: number | null
   image?: string
   rawText?: string
+  /** show the text read from the photo straight away (handwriting: the user copies from it) */
+  rawOpen?: boolean
   saveLabel: string
   onSave: (customer: string, items: OrderItem[]) => boolean
   onCancel: () => void
@@ -49,7 +51,7 @@ export function BillEditor({ title, subtitle, products, customers, initialCustom
 }) {
   const [customer, setCustomer] = useState(initialCustomer)
   const [lines, setLines] = useState<EditLine[]>(initialLines.length ? initialLines : [{ key: lineKey(), productId: '', name: '', unit: 'bag', qty: 1, price: 0 }])
-  const [showRaw, setShowRaw] = useState(false)
+  const [showRaw, setShowRaw] = useState(!!rawOpen)
   const [tried, setTried] = useState(false)
   const byId = useMemo(() => new Map(products.map((p) => [p.id, p])), [products])
   const sorted = useMemo(() => [...products].sort((a, b) => productLabel(a).localeCompare(productLabel(b), 'th')), [products])

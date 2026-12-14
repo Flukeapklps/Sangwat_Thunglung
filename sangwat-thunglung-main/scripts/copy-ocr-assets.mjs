@@ -20,3 +20,11 @@ for (const lang of ['tha', 'eng']) {
   copyFileSync(join(pkgDir(`@tesseract.js-data/${lang}`), '4.0.0_best_int', `${lang}.traineddata.gz`), join(out, 'lang', `${lang}.traineddata.gz`))
 }
 console.log('OCR files copied to public/ocr')
+
+// handwriting reader runtime (ONNX Runtime Web): loaded by public/hw/handwriting-worker.mjs
+const ortDist = join(process.cwd(), 'node_modules', 'onnxruntime-web', 'dist')
+mkdirSync(join(process.cwd(), 'public', 'hw', 'ort'), { recursive: true })
+for (const f of ['ort.wasm.min.mjs', 'ort.webgpu.min.mjs', 'ort-wasm-simd-threaded.mjs', 'ort-wasm-simd-threaded.wasm', 'ort-wasm-simd-threaded.asyncify.mjs', 'ort-wasm-simd-threaded.asyncify.wasm']) {
+  copyFileSync(join(ortDist, f), join(process.cwd(), 'public', 'hw', 'ort', f))
+}
+console.log('Handwriting runtime copied to public/hw/ort')

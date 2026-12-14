@@ -1,0 +1,21 @@
+{
+ "version": "hazihaza-q4-1",
+ "encoder": {
+  "parts": [
+   "encoder.onnx.part0",
+   "encoder.onnx.part1",
+   "encoder.onnx.part2"
+  ],
+  "bytes": 57785534,
+  "sha256": "340077a9b3ee7d711e8846777b17ad7f1b53198641e92083790c46df0072f49b"
+ },
+ "decoder": {
+  "parts": [
+   "decoder.onnx.part0",
+   "decoder.onnx.part1"
+  ],
+  "bytes": 20397088,
+  "sha256": "92f19cddbae51fc3fc559cf47b04f29b2e3cdd181a2e3f3290cef434d821d544"
+ },
+ "vocab": "vocab.json"
+}

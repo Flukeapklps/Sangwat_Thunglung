@@ -3,6 +3,8 @@
 // It is loaded only when someone first takes a bill photo, so the rest of the app stays light.
 
 type Worker = { recognize: (img: HTMLCanvasElement) => Promise<{ data: { text: string; confidence: number } }>; setParameters: (p: Record<string, string>) => Promise<unknown>; terminate: () => Promise<unknown> }
+import { asPhotoError, openPhoto, PhotoError, watchdog } from './photo-input'
+
 let workerPromise: Promise<Worker> | null = null
 let progressCb: ((stage: string, value: number) => void) | null = null
 
@@ -11,6 +13,15 @@ const asset = (path: string) => new URL(`${process.env.NEXT_PUBLIC_BASE_PATH ?? 
 function getWorker() {
   if (!workerPromise) {
     workerPromise = (async () => {
+      // download the reader files first: if the internet is down this fails right away
+      // (inside the reader a failed download is never reported and the page would wait forever)
+      for (const f of ['worker.min.js', 'lang/tha.traineddata.gz', 'lang/eng.traineddata.gz']) {
+        let res: Response
+        try { res = await fetch(asset(f)) } catch (e) { throw new PhotoError('network', `${f}: ${e}`) }
+        if (!res.ok) throw new PhotoError(res.status === 404 ? 'missing' : 'network', `${f}: HTTP ${res.status}`)
+        await res.arrayBuffer()
+      }
+      if (typeof WebAssembly !== 'object') throw new PhotoError('browser', 'WebAssembly is not available')
       const { createWorker, PSM } = await import('tesseract.js')
       const w = await createWorker(['tha', 'eng'], 1, {
         workerPath: asset('worker.min.js'),
@@ -18,6 +29,7 @@ function getWorker() {
         langPath: asset('lang'),
         gzip: true,
         logger: (m: { status: string; progress: number }) => progressCb?.(m.status, m.progress),
+        errorHandler: (e: unknown) => console.error('[ocr] worker error', e),
       })
       await w.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_BLOCK, preserve_interword_spaces: '1' })
       return w as unknown as Worker
@@ -30,15 +42,11 @@ function getWorker() {
 /** start downloading the reader early (e.g. while the camera is open) */
 export function warmUpOcr() { getWorker().catch(() => {}) }
 
-async function loadImage(file: Blob): Promise<CanvasImageSource & { width: number; height: number }> {
-  try { return await createImageBitmap(file, { imageOrientation: 'from-image' }) } catch {}
-  const url = URL.createObjectURL(file)
-  try {
-    const img = new Image()
-    img.src = url
-    await img.decode()
-    return img
-  } finally { URL.revokeObjectURL(url) }
+/** drop a reader that failed or got stuck, so the next try starts clean */
+function resetWorker() {
+  const old = workerPromise
+  workerPromise = null
+  old?.then((w) => w.terminate()).catch(() => {})
 }
 
 /**
@@ -46,7 +54,7 @@ async function loadImage(file: Blob): Promise<CanvasImageSource & { width: numbe
  * (each pixel is compared with the brightness around it, so a shadow across the bill does not hide the text).
  */
 export async function prepareBillImage(file: Blob, rotate = 0) {
-  const img = await loadImage(file)
+  const { image: img } = await openPhoto(file)
   const longSide = Math.max(img.width, img.height)
   const scale = Math.min(2.5, 2000 / longSide)
   const w0 = Math.round(img.width * scale), h0 = Math.round(img.height * scale)
@@ -93,14 +101,20 @@ export async function prepareBillImage(file: Blob, rotate = 0) {
 export async function readBillPhoto(file: Blob, onProgress: (label: string, value: number) => void, rotate = 0) {
   onProgress('กำลังเตรียมรูป', 0.05)
   const { canvas, preview } = await prepareBillImage(file, rotate)
+  // no sign of life for this long = stuck (slow or lost internet): stop waiting and say so
+  const dog = watchdog(60_000)
   progressCb = (stage, value) => {
+    dog.touch()
     if (stage.includes('recogniz')) onProgress('กำลังอ่านตัวหนังสือ', 0.35 + value * 0.65)
     else onProgress('กำลังโหลดตัวอ่าน (ครั้งแรกจะนานหน่อย)', 0.05 + value * 0.3)
   }
   try {
-    const worker = await getWorker()
-    const { data } = await worker.recognize(canvas)
+    const worker = await Promise.race([getWorker(), dog.expired])
+    const { data } = await Promise.race([worker.recognize(canvas), dog.expired])
     onProgress('เสร็จแล้ว', 1)
     return { text: data.text, confidence: data.confidence, preview }
-  } finally { progressCb = null }
+  } catch (e) {
+    resetWorker()
+    throw asPhotoError(e)
+  } finally { dog.stop(); progressCb = null }
 }

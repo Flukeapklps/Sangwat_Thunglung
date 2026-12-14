@@ -5,17 +5,20 @@
 // Built for older users: big buttons, big numbers, totals read aloud, nothing that costs money
 // (speech recognition and speech come from the phone / browser itself).
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { BarChart3, Camera, ChevronLeft, ChevronRight, FileText, ImageUp, Keyboard, Mic, Pencil, RotateCw, Square, Trash2, Volume2 } from 'lucide-react'
+import { BarChart3, Camera, ChevronLeft, ChevronRight, FileText, ImageUp, Keyboard, Mic, PenLine, Pencil, Printer, RefreshCw, RotateCw, SkipForward, Square, Trash2, Volume2 } from 'lucide-react'
 import { dateKeyOf, formatDateKey, money, type Order, type OrderItem, type Product, shiftDays, todayKey, unitPrice } from '@/lib/pos'
 import { bahtText, parseVoiceBills, type VoiceItem, type VoiceParse, vocabScore } from '@/lib/voice-order'
 import { parseBillText } from '@/lib/bill-text'
+import { asPhotoError, PhotoError } from '@/lib/photo-input'
 import { BillEditor, type EditLine, lineKey, linesFromItems } from './bill-editor'
 
 export type SaveOptions = { replace?: Order; onShort?: (names: string[]) => void }
 type EditorState = {
   title: string; subtitle?: string; customer: string; lines: EditLine[]; saveLabel: string
-  statedTotal?: number | null; image?: string; rawText?: string; replace?: Order
+  statedTotal?: number | null; image?: string; rawText?: string; rawOpen?: boolean; replace?: Order
 }
+type PhotoMode = 'print' | 'hand'
+type PhotoState = { label: string; value: number; file?: File; rotate: number; mode: PhotoMode; failed?: string; detail?: string; code?: string }
 
 /**
  * Joins what was heard so far with the next piece. Some phones repeat earlier words when listening restarts
@@ -71,7 +74,14 @@ export function VoiceOrder({ products, customers, orders, onSave, onDelete, onOp
   const [typed, setTyped] = useState('')
   const [supported, setSupported] = useState(true)
   const [editor, setEditor] = useState<EditorState | null>(null)
-  const [photo, setPhoto] = useState<{ label: string; value: number; file?: File; rotate: number; failed?: string } | null>(null)
+  const [photo, setPhoto] = useState<PhotoState | null>(null)
+  // printed bill (Tesseract) or handwriting (handwriting model); remembered on this phone
+  const [photoMode, setPhotoMode] = useState<PhotoMode>('print')
+  useEffect(() => { try { if (localStorage.getItem('sw-photo-mode') === 'hand') setPhotoMode('hand') } catch {} }, [])
+  const chooseMode = (m: PhotoMode) => { setPhotoMode(m); try { localStorage.setItem('sw-photo-mode', m) } catch {} }
+  // several photos picked at once are read one after another (each one is checked before the next)
+  const [queue, setQueue] = useState<File[]>([])
+  const busyRef = useRef(false)
   const cameraRef = useRef<HTMLInputElement>(null)
   const galleryRef = useRef<HTMLInputElement>(null)
   const wakeRef = useRef<any>(null)
@@ -290,10 +300,47 @@ export function VoiceOrder({ products, customers, orders, onSave, onDelete, onOp
 
   // ---------------------------------------------------------------- bill photo
 
-  const readPhoto = async (file: File, rotate = 0) => {
+  const failPhoto = (file: File, rotate: number, mode: PhotoMode, err: PhotoError) => {
+    console.error(`[photo] ${mode} reading failed (${err.code}):`, err.detail || err.message, file && { name: file.name, type: file.type, size: file.size })
+    setPhoto({ label: '', value: 0, file, rotate, mode, failed: err.message, detail: `${err.code}${err.detail ? ': ' + err.detail : ''} · ${file?.name ?? ''} (${file?.type || '?'}, ${Math.round((file?.size ?? 0) / 1024)} KB)`, code: err.code })
+  }
+
+  const readPhoto = async (file: File, rotate = 0, mode: PhotoMode = photoMode) => {
+    // one photo at a time: a second tap while reading does nothing
+    if (busyRef.current) return
+    busyRef.current = true
     setError(''); setNotice('')
-    setPhoto({ label: 'กำลังเตรียมรูป', value: 0, file, rotate })
+    setPhoto({ label: 'กำลังเตรียมรูป', value: 0, file, rotate, mode })
+    const progress = (label: string) => (l: string, value: number) => setPhoto((p) => p && { ...p, label: label + l, value })
     try {
+      if (mode === 'hand') {
+        const { readHandwriting, handwritingStatus } = await import('@/lib/handwriting/handwriting-ocr')
+        const st = await handwritingStatus()
+        if (!st.downloaded && !confirm(`ครั้งแรกต้องโหลดตัวอ่านลายมือประมาณ ${st.mb} MB (ครั้งต่อไปไม่ต้องโหลดอีก) แนะนำให้ใช้ Wi-Fi\nโหลดเลยไหม?`)) {
+          setPhoto(null)
+          return
+        }
+        const res = await readHandwriting(file, progress(''), rotate)
+        console.info(`[photo] handwriting: ${res.pieces} pieces, ${res.ms} ms, ${res.ep}`)
+        const bill = parseBillText(res.text, products, customers)
+        setPhoto(null)
+        const unsure = bill.lines.filter((l) => l.unsure).length
+        setEditor({
+          title: 'ตรวจบิลจากรูปลายมือ',
+          subtitle: bill.lines.length
+            ? `อ่านลายมือได้ ${bill.lines.length} รายการ${unsure ? ` · มี ${unsure} รายการที่ควรตรวจ` : ''} · ตัวเลขจากลายมืออาจผิด ตรวจกับรูปก่อนบันทึก`
+            : 'อ่านลายมือได้ แต่จับคู่กับสินค้าไม่ได้ ดูข้อความที่อ่านได้ด้านล่างแล้วเพิ่มรายการเอง',
+          customer: bill.customer,
+          lines: bill.lines.map((l) => ({ key: lineKey(), ...l, unsure: true })),
+          statedTotal: bill.statedTotal,
+          image: res.preview,
+          rawText: res.text || '(อ่านไม่ออก)',
+          rawOpen: true,
+          saveLabel: 'บันทึกบิล',
+        })
+        say(bill.lines.length ? `อ่านลายมือได้ ${bill.lines.length} รายการ กรุณาตรวจแล้วกดบันทึกค่ะ` : 'อ่านลายมือได้บางส่วน กรุณาตรวจแล้วเพิ่มรายการค่ะ')
+        return
+      }
       const { readBillPhoto } = await import('@/lib/ocr-engine')
       // a bill photographed sideways reads as nonsense with low confidence: turn the picture and read again by itself,
       // then keep the reading the engine is surest about
@@ -301,7 +348,7 @@ export function VoiceOrder({ products, customers, orders, onSave, onDelete, onOp
       let best: { res: { text: string; confidence: number; preview: string }; bill: ReturnType<typeof parseBillText>; turn: number } | null = null
       for (const turn of turns) {
         const label = turn === turns[0] ? '' : 'หมุนรูปแล้วลองอ่านอีกครั้ง · '
-        const res = await readBillPhoto(file, (l, value) => setPhoto((p) => p && { ...p, label: label + l, value }), turn)
+        const res = await readBillPhoto(file, progress(label), turn)
         const bill = parseBillText(res.text, products, customers)
         const score = (bill.lines.length ? 100 : 0) + res.confidence
         if (!best || score > (best.bill.lines.length ? 100 : 0) + best.res.confidence) best = { res, bill, turn }
@@ -311,7 +358,7 @@ export function VoiceOrder({ products, customers, orders, onSave, onDelete, onOp
       // tried upright and both sides already: the button then tries upside down
       rotate = !bill.lines.length && turns.length > 1 ? 90 : best!.turn
       if (!bill.lines.length) {
-        setPhoto({ label: '', value: 0, file, rotate, failed: res.text.trim() ? 'อ่านตัวหนังสือได้ แต่ไม่พบรายการสินค้าในรูป' : 'อ่านตัวหนังสือในรูปไม่ออก' })
+        failPhoto(file, rotate, mode, new PhotoError(res.text.trim() ? 'no-items' : 'nothing', `confidence ${Math.round(res.confidence)}`))
         return
       }
       setPhoto(null)
@@ -328,18 +375,34 @@ export function VoiceOrder({ products, customers, orders, onSave, onDelete, onOp
       })
       say(`อ่านได้ ${bill.lines.length} รายการ กรุณาตรวจแล้วกดบันทึกค่ะ`)
     } catch (e) {
-      console.error(e)
-      setPhoto({ label: '', value: 0, file, rotate, failed: 'โหลดตัวอ่านรูปไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วลองใหม่' })
+      failPhoto(file, rotate, mode, asPhotoError(e))
+    } finally {
+      busyRef.current = false
     }
   }
   const pickPhoto = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0]
+    const files = [...(e.target.files ?? [])]
     e.target.value = ''
-    if (f) readPhoto(f)
+    if (!files.length || busyRef.current) return
+    setQueue(files.slice(1))
+    readPhoto(files[0])
   }
+  // the next picked photo starts when the previous bill was saved or put aside
+  const nextPhoto = () => {
+    if (!queue.length) { setPhoto(null); return }
+    const [f, ...rest] = queue
+    setQueue(rest)
+    setPhoto(null)
+    readPhoto(f)
+  }
+  useEffect(() => {
+    if (!editor && !photo && queue.length && !busyRef.current) nextPhoto()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editor, photo, queue.length])
   const openPhoto = (ref: React.RefObject<HTMLInputElement | null>) => {
     if (listening) stop()
-    import('@/lib/ocr-engine').then((m) => m.warmUpOcr()).catch(() => {})
+    if (photoMode === 'print') import('@/lib/ocr-engine').then((m) => m.warmUpOcr()).catch(() => {})
+    else import('@/lib/handwriting/handwriting-ocr').then(async (m) => { if ((await m.handwritingStatus()).downloaded) m.warmUpHandwriting() }).catch(() => {})
     ref.current?.click()
   }
 
@@ -365,7 +428,7 @@ export function VoiceOrder({ products, customers, orders, onSave, onDelete, onOp
       title={editor.title} subtitle={editor.subtitle} products={products} customers={customers}
       initialCustomer={editor.customer} initialLines={editor.lines} statedTotal={editor.statedTotal}
       image={editor.image} rawText={editor.rawText} saveLabel={editor.saveLabel}
-      onSave={saveFromEditor} onCancel={() => setEditor(null)}
+      onSave={saveFromEditor} onCancel={() => setEditor(null)} rawOpen={editor.rawOpen}
       onDelete={editor.replace ? () => { const o = editor.replace!; if (confirm(`ลบบิลของ ${o.customer} ยอด ฿${money(o.total)} ใช่ไหม? (สินค้าจะคืนเข้าสต็อก)`)) { onDelete(o); setEditor(null) } } : undefined}
     />
   )
@@ -400,29 +463,46 @@ export function VoiceOrder({ products, customers, orders, onSave, onDelete, onOp
       </div>
 
       <div className="vo-photo-card">
+        <div className="vo-photo-mode" role="radiogroup" aria-label="ชนิดบิล">
+          <button role="radio" aria-checked={photoMode === 'print'} className={photoMode === 'print' ? 'on' : ''} onClick={() => chooseMode('print')} disabled={!!photo && !photo.failed}><Printer size={18} /> บิลพิมพ์</button>
+          <button role="radio" aria-checked={photoMode === 'hand'} className={photoMode === 'hand' ? 'on' : ''} onClick={() => chooseMode('hand')} disabled={!!photo && !photo.failed}><PenLine size={18} /> บิลเขียนมือ</button>
+        </div>
         <div className="vo-photo-btns">
           <button className="vo-photo" onClick={() => openPhoto(cameraRef)} disabled={!!photo && !photo.failed}><Camera size={30} /> ถ่ายรูปบิล</button>
           <button className="vo-photo alt" onClick={() => openPhoto(galleryRef)} disabled={!!photo && !photo.failed}><ImageUp size={26} /> เลือกรูปจากเครื่อง</button>
         </div>
         <input ref={cameraRef} type="file" accept="image/*" capture="environment" hidden onChange={pickPhoto} />
-        <input ref={galleryRef} type="file" accept="image/*" hidden onChange={pickPhoto} />
+        <input ref={galleryRef} type="file" accept="image/*,.heic,.heif" multiple hidden onChange={pickPhoto} />
         {photo && !photo.failed && (
           <div className="vo-progress" role="status">
             <span>{photo.label}… {Math.round(photo.value * 100)}%</span>
             <div><i style={{ width: `${Math.max(4, photo.value * 100)}%` }} /></div>
           </div>
         )}
+        {queue.length > 0 && <small className="vo-queue">รออ่านอีก {queue.length} รูป</small>}
         {photo?.failed && (
           <div className="vo-photo-fail">
             <p className="vo-error">{photo.failed}</p>
             <div>
-              <button onClick={() => readPhoto(photo.file!, (photo.rotate + 90) % 360)}><RotateCw size={18} /> หมุนรูปแล้วอ่านใหม่</button>
-              <button onClick={() => { setPhoto(null); start() }}><Mic size={18} /> พูดรายการแทน</button>
+              <button onClick={() => readPhoto(photo.file!, photo.rotate, photo.mode)}><RefreshCw size={18} /> ลองใหม่</button>
+              {!['empty', 'too-big', 'unsupported', 'pdf', 'heic', 'corrupt', 'missing', 'browser'].includes(photo.code ?? '') && (
+                <button onClick={() => readPhoto(photo.file!, (photo.rotate + 90) % 360, photo.mode)}><RotateCw size={18} /> หมุนรูปแล้วอ่านใหม่</button>
+              )}
+              {!['empty', 'too-big', 'unsupported', 'pdf', 'heic', 'corrupt'].includes(photo.code ?? '') && (
+                photo.mode === 'print'
+                  ? <button onClick={() => { chooseMode('hand'); readPhoto(photo.file!, 0, 'hand') }}><PenLine size={18} /> อ่านแบบลายมือ</button>
+                  : <button onClick={() => { chooseMode('print'); readPhoto(photo.file!, 0, 'print') }}><Printer size={18} /> อ่านแบบบิลพิมพ์</button>
+              )}
+              <button onClick={() => { setPhoto(null); setQueue([]); start() }}><Mic size={18} /> พูดรายการแทน</button>
               <button onClick={() => { setPhoto(null); setEditor({ title: 'กรอกบิลเอง', customer: '', lines: [], saveLabel: 'บันทึกบิล' }) }}><Pencil size={18} /> กรอกบิลเอง</button>
+              {queue.length > 0 && <button onClick={nextPhoto}><SkipForward size={18} /> ข้ามไปรูปถัดไป</button>}
             </div>
+            {photo.detail && <details className="vo-detail"><summary>รายละเอียดทางเทคนิค</summary><code>{photo.detail}</code></details>}
           </div>
         )}
-        {!photo && <small>ถ่ายให้เห็นบิลเต็มใบ ตรง ๆ ในที่สว่าง · บิลพิมพ์อ่านได้แม่นที่สุด ลายมือต้องเขียนชัด ๆ · ระบบจะให้ตรวจทุกครั้งก่อนบันทึก</small>}
+        {!photo && <small>{photoMode === 'hand'
+          ? 'ลายมือ: เขียนบรรทัดละรายการ ถ่ายตรง ๆ ในที่สว่าง อ่านในเครื่องนี้ทั้งหมด (ครั้งแรกโหลดตัวอ่าน ~78 MB) · ตัวเลขลายมือต้องตรวจทุกครั้ง'
+          : 'ถ่ายให้เห็นบิลเต็มใบ ตรง ๆ ในที่สว่าง · เลือกได้หลายรูปพร้อมกัน · ระบบจะให้ตรวจทุกครั้งก่อนบันทึก'}</small>}
       </div>
 
       {todays.length > 0 && (
