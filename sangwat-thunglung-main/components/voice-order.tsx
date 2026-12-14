@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { BarChart3, ChevronLeft, ChevronRight, FileText, Keyboard, Mic, Square, Trash2, Volume2 } from 'lucide-react'
 import { dateKeyOf, formatDateKey, money, type Order, type OrderItem, type Product, shiftDays, todayKey, unitPrice } from '@/lib/pos'
-import { bahtText, parseVoiceOrder, type VoiceItem } from '@/lib/voice-order'
+import { bahtText, parseVoiceBills, type VoiceItem, type VoiceParse, vocabScore } from '@/lib/voice-order'
 
 type Recognition = {
   lang: string; interimResults: boolean; continuous: boolean; maxAlternatives: number
@@ -49,32 +49,29 @@ export function VoiceOrder({ products, customers, orders, onSave, onDelete, onOp
   const [typed, setTyped] = useState('')
   const [supported, setSupported] = useState(true)
 
-  // listening keeps going through pauses until stop is pressed; the browser ends a session now
-  // and then, so it is restarted and the text collected so far is kept
+  // Listening is a chain of short recognition sessions: each one ends after a phrase or a pause,
+  // and a new one starts at once until stop is pressed. Every session carries a number, so events
+  // from an old session (still closing down) can never touch a newer recording.
   const recRef = useRef<Recognition | null>(null)
   const wantRef = useRef(false)
+  const genRef = useRef(0)
   const committedRef = useRef('')
   const sessionRef = useRef('')
   const interimRef = useRef('')
-
+  const runRef = useRef({ id: 0, finished: true })
+  const lastErrorRef = useRef('')
+  const failRef = useRef(0)
+  const stopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => { setSupported(!!getRecognition()) }, [])
-  useEffect(() => () => { wantRef.current = false; try { recRef.current?.abort() } catch {} }, [])
+  useEffect(() => () => { wantRef.current = false; genRef.current++; try { recRef.current?.abort() } catch {} }, [])
 
   const byId = useMemo(() => new Map(products.map((p) => [p.id, p])), [products])
   const today = todayKey()
   const todays = orders.filter((o) => dateKeyOf(o.createdAt) === today)
   const todayTotal = todays.reduce((s, o) => s + o.total, 0)
 
-  /** speech text -> bill lines -> saved bill */
-  const createBill = (text: string) => {
-    const clean = text.trim()
-    if (!clean) { setError('ไม่ได้ยินเสียงพูด ลองกดปุ่มไมค์แล้วพูดใกล้ๆ มือถืออีกครั้ง'); return }
-    const r = parseVoiceOrder(clean, products, customers)
-    if (!r.items.length) {
-      setError('ไม่พบสินค้าในสิ่งที่พูด ลองพูดชื่อสินค้า จำนวน และราคาอีกครั้ง')
-      say('ขอโทษค่ะ ไม่พบสินค้า ลองพูดอีกครั้งนะคะ')
-      return
-    }
+  /** one bill: speech parse -> bill lines -> saved; returns the saved order or an error text */
+  const saveParsed = (r: VoiceParse): { order?: Order; error?: string } => {
     const lines: OrderItem[] = []
     const noPrice: string[] = []
     r.items.forEach((it: VoiceItem, k) => {
@@ -84,93 +81,153 @@ export function VoiceOrder({ products, customers, orders, onSave, onDelete, onOp
       if (!price) noPrice.push(name)
       lines.push({ id: p ? p.id : `custom:${Date.now()}-${k}`, name, unit: it.unit, qty: it.qty, price })
     })
-    if (noPrice.length) {
-      setError(`ไม่รู้ราคาของ "${noPrice.join('", "')}" ลองพูดใหม่พร้อมราคา เช่น "1 ถุง 1,500 บาท"`)
-      say('ไม่ได้ยินราคา ลองพูดใหม่พร้อมราคานะคะ')
+    if (noPrice.length) return { error: `ไม่รู้ราคาของ "${noPrice.join('", "')}" ลองพูดใหม่พร้อมราคา เช่น "1 ถุง 1,500 บาท"` }
+    const order = onSave(r.customer || 'ลูกค้าทั่วไป', lines)
+    return order ? { order } : { error: 'บันทึกไม่ได้ ลองตรวจสต็อกสินค้า' }
+  }
+
+  /** speech text -> one or more bills ("บิลใหม่" / "คนต่อไป" start the next bill) */
+  const createBills = (text: string) => {
+    const clean = text.trim()
+    if (!clean) { setError('ไม่ได้ยินเสียงพูด ลองกดปุ่มไมค์แล้วพูดใกล้ๆ มือถืออีกครั้ง'); return }
+    const parsed = parseVoiceBills(clean, products, customers)
+    if (!parsed.length) {
+      setError('ไม่พบสินค้าในสิ่งที่พูด ลองพูดชื่อสินค้า จำนวน และราคาอีกครั้ง')
+      say('ขอโทษค่ะ ไม่พบสินค้า ลองพูดอีกครั้งนะคะ')
       return
     }
-    const order = onSave(r.customer || 'ลูกค้าทั่วไป', lines)
-    if (!order) { say('บันทึกไม่ได้ค่ะ ลองตรวจสต็อกสินค้า'); return }
-    setError('')
-    setLastId(order.id)
-    setNotice(r.unknown.length ? `บันทึกแล้ว (ไม่เข้าใจคำว่า: ${r.unknown.join(', ')})` : '')
-    say(`บันทึกบิล ${order.customer} ${order.items.length} รายการ รวม ${bahtText(order.total)}`)
+    const saved: Order[] = []
+    const problems: string[] = []
+    for (const r of parsed) {
+      const res = saveParsed(r)
+      if (res.order) saved.push(res.order)
+      else if (res.error) problems.push(`${r.customer || 'บิล'}: ${res.error}`)
+    }
+    setError(problems.join('\n'))
+    const unknown = parsed.flatMap((r) => r.unknown)
+    setNotice(saved.length && unknown.length ? `ไม่เข้าใจคำว่า: ${unknown.join(', ')}` : '')
+    if (!saved.length) { say('ไม่ได้ยินราคา หรือบันทึกไม่ได้ ลองพูดใหม่นะคะ'); return }
+    setLastId(saved[saved.length - 1].id)
+    const sum = saved.reduce((x, o) => x + o.total, 0)
+    say(saved.length === 1
+      ? `บันทึกบิล ${saved[0].customer} ${saved[0].items.length} รายการ รวม ${bahtText(sum)}`
+      : `บันทึก ${saved.length} บิล รวม ${bahtText(sum)}`)
+  }
+
+  /** the phone offers several guesses for each phrase: keep the one that fits this shop best */
+  const bestGuess = (result: any) => {
+    let best = result[0]?.transcript ?? ''
+    let bestScore = -1
+    for (let k = 0; k < result.length; k++) {
+      const t = result[k]?.transcript ?? ''
+      const sc = vocabScore(t, products) + (k === 0 ? 1 : 0)
+      if (sc > bestScore) { best = t; bestScore = sc }
+    }
+    return best
   }
 
   const begin = () => {
     const R = getRecognition()
-    if (!R) return
+    if (!R || !wantRef.current) return
+    const gen = ++genRef.current
     const rec = new R()
     rec.lang = 'th-TH'
-    rec.continuous = true
+    rec.continuous = false
     rec.interimResults = true
-    rec.maxAlternatives = 1
+    rec.maxAlternatives = 5
     sessionRef.current = ''
     interimRef.current = ''
+    let heardSomething = false
     rec.onresult = (e: any) => {
+      if (gen !== genRef.current) return
+      heardSomething = true
       let fin = '', interim = ''
       for (let i = 0; i < e.results.length; i++) {
-        const t = e.results[i][0].transcript
-        if (e.results[i].isFinal) fin += `${t} `
-        else interim += t
+        if (e.results[i].isFinal) fin += `${bestGuess(e.results[i])} `
+        else interim += e.results[i][0]?.transcript ?? ''
       }
       sessionRef.current = fin
       interimRef.current = interim
       setLive(`${committedRef.current}${fin}${interim}`.trim())
     }
     rec.onerror = (e: any) => {
-      const code = e?.error
-      if (code === 'not-allowed' || code === 'service-not-allowed') {
+      if (gen !== genRef.current) return
+      const code = String(e?.error ?? '')
+      lastErrorRef.current = code
+      if (code === 'not-allowed' || code === 'service-not-allowed' || code === 'audio-capture') {
         wantRef.current = false
-        setError('ยังไม่ได้อนุญาตให้ใช้ไมโครโฟน: กดอนุญาตไมค์ในเบราว์เซอร์ แล้วลองใหม่ หรือใช้ "พิมพ์ด้วยไมค์คีย์บอร์ด"')
-      } else if (code === 'network') {
-        wantRef.current = false
-        setError('ฟังเสียงไม่ได้เพราะอินเทอร์เน็ตไม่เสถียร ลองใหม่ หรือใช้ "พิมพ์ด้วยไมค์คีย์บอร์ด"')
+        setError(code === 'audio-capture'
+          ? 'ใช้ไมโครโฟนไม่ได้ (แอปอื่นอาจใช้อยู่) ปิดแอปอื่นแล้วลองใหม่ หรือใช้ "พิมพ์ด้วยไมค์คีย์บอร์ด"'
+          : 'ยังไม่ได้อนุญาตให้ใช้ไมโครโฟน: กดอนุญาตไมค์ในเบราว์เซอร์ แล้วลองใหม่ หรือใช้ "พิมพ์ด้วยไมค์คีย์บอร์ด"')
       }
-      // "no-speech" / "aborted": the session ends and is restarted below while still listening
+      // "no-speech", "aborted", "network": the session ends and a new one starts below
     }
     rec.onend = () => {
-      // keep what this session heard (a final result, or the last words if stop came mid-sentence)
+      if (gen !== genRef.current) return
       const heard = sessionRef.current || interimRef.current
       if (heard) committedRef.current += `${heard} `
       sessionRef.current = ''
       interimRef.current = ''
-      if (wantRef.current) {
-        recRef.current = null
-        setTimeout(() => { if (wantRef.current) { try { begin() } catch { finish() } } }, 120)
+      recRef.current = null
+      failRef.current = heardSomething ? 0 : failRef.current + 1
+      if (wantRef.current && failRef.current < 25) {
+        setTimeout(() => { if (wantRef.current && gen === genRef.current) begin() }, failRef.current > 3 ? 600 : 150)
         return
+      }
+      if (wantRef.current) {
+        wantRef.current = false
+        setError(`ไมค์หยุดฟังเอง (${lastErrorRef.current || 'ไม่มีเสียง'}) กดปุ่มไมค์ใหม่ หรือใช้ "พิมพ์ด้วยไมค์คีย์บอร์ด"`)
       }
       finish()
     }
     recRef.current = rec
-    rec.start()
+    try { rec.start() } catch {
+      // the previous session has not let go of the microphone yet: try again shortly
+      recRef.current = null
+      setTimeout(() => { if (wantRef.current && gen === genRef.current) begin() }, 400)
+    }
   }
 
+  /** ends the current recording once and turns what was heard into bills */
   const finish = () => {
+    if (runRef.current.finished) return
+    runRef.current.finished = true
+    if (stopTimerRef.current) { clearTimeout(stopTimerRef.current); stopTimerRef.current = null }
+    genRef.current++
+    try { recRef.current?.abort() } catch {}
     recRef.current = null
     setListening(false)
-    const text = committedRef.current.trim()
-    committedRef.current = ''
-    if (text) { setLive(text); createBill(text) } else setError('ไม่ได้ยินเสียงพูด ลองกดปุ่มไมค์แล้วพูดใกล้ๆ มือถืออีกครั้ง')
+    const text = `${committedRef.current}${sessionRef.current || interimRef.current}`.trim()
+    committedRef.current = ''; sessionRef.current = ''; interimRef.current = ''
+    if (text) { setLive(text); createBills(text) }
+    else if (!lastErrorRef.current.startsWith('not-allowed')) setError('ไม่ได้ยินเสียงพูด ลองกดปุ่มไมค์แล้วพูดใกล้ๆ มือถืออีกครั้ง')
   }
 
   const start = () => {
     if (!getRecognition()) { setTyping(true); setError('เบราว์เซอร์นี้ฟังเสียงเองไม่ได้ ใช้ช่องด้านล่าง แล้วกดไมค์บนคีย์บอร์ดแทน'); return }
+    if (wantRef.current) return
+    // close anything left from the previous recording and stop the spoken total, then listen
+    genRef.current++
+    try { recRef.current?.abort() } catch {}
+    recRef.current = null
     try { window.speechSynthesis?.cancel() } catch {}
-    committedRef.current = ''
-    setLive('')
-    setError('')
-    setNotice('')
+    committedRef.current = ''; sessionRef.current = ''; interimRef.current = ''
+    lastErrorRef.current = ''
+    failRef.current = 0
+    runRef.current = { id: runRef.current.id + 1, finished: false }
+    setLive(''); setError(''); setNotice('')
     wantRef.current = true
     setListening(true)
-    try { begin() } catch { wantRef.current = false; setListening(false); setTyping(true) }
+    setTimeout(() => begin(), 250)
   }
 
   const stop = () => {
     wantRef.current = false
     const rec = recRef.current
-    if (!rec) { finish(); return } // between two listening sessions: nothing to wait for
-    try { rec.stop() } catch { finish() } // otherwise the bill is made when the session ends
+    if (!rec) { finish(); return }
+    try { rec.stop() } catch { finish(); return }
+    // the last words arrive when the session closes; never wait longer than this
+    stopTimerRef.current = setTimeout(finish, 1500)
   }
 
   const removeBill = (o: Order) => {
@@ -193,13 +250,13 @@ export function VoiceOrder({ products, customers, orders, onSave, onDelete, onOp
           {listening ? <Square size={50} fill="currentColor" /> : <Mic size={58} />}
         </button>
         <b className="vo-mic-label">{listening ? 'กำลังฟัง… พูดจบแล้วกดหยุด' : 'กดแล้วพูด 1 บิล'}</b>
-        {!listening && !live && <small className="vo-example">พูดชื่อลูกค้า สินค้า จำนวน และราคา เช่น<br />“ลุงชัย ข้าวเหนียว ตราเสือดำ 1 ถุง 1,500 บาท”<br />กดหยุดแล้วระบบจะสร้างบิลให้ทันที</small>}
+        {!listening && !live && <small className="vo-example">พูดชื่อลูกค้า สินค้า จำนวน และราคา เช่น<br />“ลุงชัย ข้าวเหนียว ตราเสือดำ 1 ถุง 1,500 บาท”<br />กดหยุดแล้วระบบจะสร้างบิลให้ทันที · พูด “บิลใหม่” เพื่อขึ้นบิลถัดไป<br />พูดผิด: “ยกเลิก” หรือ “ไม่ใช่ 3 ถุง”</small>}
         {live && <p className="vo-heard">“{live}”</p>}
         {error && <p className="vo-error">{error}</p>}
         {notice && <p className="vo-warn">{notice}</p>}
         <button className="vo-type-toggle" onClick={() => setTyping((t) => !t)}><Keyboard size={16} /> {typing ? 'ซ่อนช่องพิมพ์' : 'พิมพ์ด้วยไมค์คีย์บอร์ด'}</button>
         {typing && (
-          <form className="vo-type" onSubmit={(e) => { e.preventDefault(); if (typed.trim()) { setLive(typed); createBill(typed); setTyped('') } }}>
+          <form className="vo-type" onSubmit={(e) => { e.preventDefault(); if (typed.trim()) { setLive(typed); createBills(typed); setTyped('') } }}>
             <p>แตะช่องด้านล่าง แล้วกดรูป🎤บนคีย์บอร์ดมือถือเพื่อพูด (มักฟังได้แม่นกว่า) จากนั้นกด “สร้างบิล”</p>
             <textarea value={typed} onChange={(e) => setTyped(e.target.value)} rows={3} placeholder="เช่น ป้าแดง ข้าวเหนียว 2 ถุง ถุงละ 1,200 บาท" />
             <button className="vo-save" type="submit" disabled={!typed.trim()}>สร้างบิล</button>

@@ -109,12 +109,13 @@ const MONEY = ['บาท', 'บ.']
 
 // words that carry no meaning for the order
 const FILLERS = ['แล้วก็', 'แล้ว', 'และ', 'กับ', 'อีก', 'ก็', 'เอา', 'ขอ', 'สั่ง', 'ซื้อ', 'ให้', 'ด้วย', 'หน่อย', 'ครับ', 'ค่ะ', 'คะ', 'นะ', 'จ้า', 'จ้ะ', 'ที่', 'เป็น', 'ของ', 'ลูกค้า', 'ชื่อ', 'บิล', 'ออเดอร์', 'รายการ', 'ราคา', 'รวม', 'ทั้งหมด', 'เท่าไร', 'ละ']
+const FILLERS_LONGEST_FIRST = [...FILLERS].sort((a, b) => b.length - a.length)
 function removeFillers(t: string) {
   let out = t
   let changed = true
   while (changed && out) {
     changed = false
-    for (const f of FILLERS) {
+    for (const f of FILLERS_LONGEST_FIRST) {
       if (out.startsWith(f) && out.length > f.length) { out = out.slice(f.length); changed = true }
       if (out.endsWith(f) && out.length > f.length) { out = out.slice(0, -f.length); changed = true }
     }
@@ -156,7 +157,9 @@ type Ev =
   | { type: 'qty'; start: number; end: number; value: number; unit?: VoiceUnit }
   | { type: 'price'; start: number; end: number; value: number; perUnit: boolean }
   | { type: 'number'; start: number; end: number; value: number }
-  | { type: 'text'; start: number; end: number; text: string }
+  | { type: 'text'; start: number; end: number; text: string; named: boolean }
+  | { type: 'cancel'; start: number; end: number }
+  | { type: 'correct'; start: number; end: number }
 
 type Building = VoiceItem & { _total?: number; _perUnit?: number; _fromProduct?: boolean; _hasPrice?: boolean }
 
@@ -177,6 +180,12 @@ export function parseVoiceOrder(text: string, products: VoiceProduct[], knownCus
   const known = [...knownCustomers].filter(Boolean).sort((a, b) => b.length - a.length)
     .find((c) => squash(c).length >= 2 && s.includes(squash(c)))
   if (known) { const at = s.indexOf(squash(known)); mark(at, at + squash(known).length); customer = known }
+
+  // 0b. spoken corrections: "ยกเลิก" drops the last line, "ไม่ใช่ / แก้เป็น ..." changes the last line
+  const commands: Ev[] = []
+  for (const [re, type] of [[/ยกเลิก(?:รายการ)?(?:สุดท้าย|ล่าสุด|อันนี้|อันเมื่อกี้)?/g, 'cancel'], [/(?:ไม่ใช่|แก้เป็น|แก้ใหม่เป็น|เปลี่ยนเป็น|ขอแก้เป็น)/g, 'correct']] as const) {
+    for (const m of s.matchAll(re)) if (free(m.index!, m.index! + m[0].length)) { commands.push({ type, start: m.index!, end: m.index! + m[0].length }); mark(m.index!, m.index! + m[0].length) }
+  }
 
   // 1. product mentions (longest alias first, no overlaps)
   const aliases = buildAliases(products)
@@ -256,12 +265,29 @@ export function parseVoiceOrder(text: string, products: VoiceProduct[], knownCus
     if (MONEY.some((w) => s.startsWith(w, i))) { const w = MONEY.find((x) => s.startsWith(x, i))!; mark(i, i + w.length); i += w.length - 1 }
   }
 
+  // 2b. close-enough product words (speech recognition slips: "หอมมลิ", "เข้าเหนียว", "ตาเสือดํา")
+  for (const span of freeSpans(used)) {
+    let { start, end } = span
+    while (end - start >= 3) {
+      const best = fuzzyFind(s.slice(start, end), aliases)
+      if (!best) break
+      const a = start + best.at, b = a + best.len
+      events.push({ type: 'product', start: a, end: b, ids: best.alias.ids, alternatives: [] })
+      mark(a, b)
+      // look again in what is left on the right of the match
+      start = b
+    }
+  }
+  events.push(...commands)
+
   // 3. leftover words, split at the spaces that were in the speech
   let buf = '', bufStart = -1
   const flush = (k: number) => {
     if (buf) {
       const t = removeFillers(buf)
-      if (t.length >= 2) events.push({ type: 'text', start: bufStart, end: k, text: t })
+      // "ให้ลุงชัย", "ของป้าแดง", "ลูกค้าชื่อ…", or a form of address: this is the customer
+      const named = /^(ให้|ของ|ลูกค้า|ชื่อ)/.test(buf) || HONORIFICS.some((h) => t.startsWith(h) && t.length > h.length)
+      if (t.length >= 2) events.push({ type: 'text', start: bufStart, end: k, text: t, named })
     }
     buf = ''; bufStart = -1
   }
@@ -279,6 +305,7 @@ export function parseVoiceOrder(text: string, products: VoiceProduct[], knownCus
   let cur: Building | null = null
   let pendingQty: Extract<Ev, { type: 'qty' }> | null = null
   let pendingPrice: Extract<Ev, { type: 'price' }> | null = null
+  let correcting = false
   const startItem = (it: Building) => {
     if (pendingQty) { it.qty = pendingQty.value; it.unit = pendingQty.unit ?? it.unit; it.qtyGuessed = false; pendingQty = null }
     if (pendingPrice) { setPrice(it, pendingPrice.value, pendingPrice.perUnit); pendingPrice = null }
@@ -296,7 +323,10 @@ export function parseVoiceOrder(text: string, products: VoiceProduct[], knownCus
       startItem({ productId: e.ids[0], unit: defaultUnit(e.ids[0]), qty: 1, alternatives: [...e.ids.slice(1), ...e.alternatives].filter((v, k, a) => a.indexOf(v) === k), qtyGuessed: true, _fromProduct: true })
       return
     }
+    if (e.type === 'cancel') { items.pop(); cur = items[items.length - 1] ?? null; correcting = false; return }
+    if (e.type === 'correct') { correcting = true; return }
     if (e.type === 'text') {
+      if (e.named && !customer) { customer = e.text; return }
       const c = cur as Building | null
       // a brand right after a product name that is not that product's brand: "ข้าวเหนียว ตาฉัด"
       if (c && c._fromProduct && c.qtyGuessed && !c._hasPrice && /^(ตรา|ตา)/.test(e.text)) {
@@ -323,12 +353,12 @@ export function parseVoiceOrder(text: string, products: VoiceProduct[], knownCus
     }
     const c = cur as Building | null
     if (e.type === 'qty') {
-      if (c && c.qtyGuessed) { c.qty = e.value; c.unit = e.unit ?? c.unit; c.qtyGuessed = false }
+      if (c && (c.qtyGuessed || correcting)) { c.qty = e.value; c.unit = e.unit ?? c.unit; c.qtyGuessed = false; correcting = false }
       else pendingQty = e
       return
     }
     if (e.type === 'price') {
-      if (c && !c._hasPrice) setPrice(c, e.value, e.perUnit)
+      if (c && (!c._hasPrice || correcting)) { delete c._total; delete c._perUnit; setPrice(c, e.value, e.perUnit); correcting = false }
       else pendingPrice = e
       return
     }
@@ -350,6 +380,71 @@ export function parseVoiceOrder(text: string, products: VoiceProduct[], knownCus
     else out.push(item)
   }
   return { customer, items: out, unknown, text }
+}
+
+
+// ---------------------------------------------------------------- language helpers
+
+/** words people put before a name: "ลุงชัย", "ป้าแดง", "ร้านสมใจ" */
+const HONORIFICS = ['ลุง', 'ป้า', 'พี่', 'น้า', 'ยาย', 'คุณ', 'ร้าน', 'เจ๊', 'เฮีย', 'อา', 'น้อง', 'เสี่ย', 'หมอ', 'ครู', 'กำนัน', 'ผู้ใหญ่', 'แม่', 'พ่อ']
+
+function freeSpans(used: boolean[]) {
+  const spans: { start: number; end: number }[] = []
+  let st = -1
+  for (let k = 0; k <= used.length; k++) {
+    if (k < used.length && !used[k]) { if (st < 0) st = k }
+    else if (st >= 0) { spans.push({ start: st, end: k }); st = -1 }
+  }
+  return spans
+}
+
+function levenshtein(a: string, b: string) {
+  const prev = Array.from({ length: b.length + 1 }, (_, j) => j)
+  for (let i = 1; i <= a.length; i++) {
+    let diag = prev[0]
+    prev[0] = i
+    for (let j = 1; j <= b.length; j++) {
+      const tmp = prev[j]
+      prev[j] = Math.min(prev[j] + 1, prev[j - 1] + 1, diag + (a[i - 1] === b[j - 1] ? 0 : 1))
+      diag = tmp
+    }
+  }
+  return prev[b.length]
+}
+
+/** best close match of any product word inside text (only for words long enough to be safe) */
+function fuzzyFind(text: string, aliases: Alias[]) {
+  let best: { at: number; len: number; alias: Alias; score: number } | null = null
+  for (const alias of aliases) {
+    const L = alias.text.length
+    if (L < 5) continue
+    const need = L >= 8 ? 0.75 : 0.8
+    for (let len = L - 2; len <= L + 2; len++) {
+      if (len < 4 || len > text.length) continue
+      for (let at = 0; at + len <= text.length; at++) {
+        const score = 1 - levenshtein(text.slice(at, at + len), alias.text) / Math.max(L, len)
+        if (score >= need && (!best || score > best.score || (score === best.score && L > best.alias.text.length))) best = { at, len, alias, score }
+      }
+    }
+  }
+  return best
+}
+
+/** how well a heard sentence fits this shop (used to pick the best of the phone's guesses) */
+export function vocabScore(text: string, products: VoiceProduct[]) {
+  const s = squash(text)
+  let score = 0
+  for (const a of buildAliases(products)) if (s.includes(a.text)) score += a.text.length
+  score += (s.match(/\d+|บาท|ถุง|กิโล|โล|กระสอบ/g) ?? []).length * 2
+  return score
+}
+
+/** "บิลใหม่", "คนต่อไป", "ลูกค้าใหม่" split one recording into several bills */
+const BILL_BREAK = /\s*(?:ขึ้น)?บิล(?:ใหม่|ต่อไป|ถัดไป)|\s*(?:ลูกค้า)?คน(?:ต่อไป|ถัดไป)|\s*ลูกค้าใหม่/g
+export function parseVoiceBills(text: string, products: VoiceProduct[], knownCustomers: string[] = []): VoiceParse[] {
+  return normalize(text).split(BILL_BREAK).map((part) => part.trim()).filter(Boolean)
+    .map((part) => parseVoiceOrder(part, products, knownCustomers))
+    .filter((r) => r.items.length > 0)
 }
 
 /** Thai words for an amount of money, for reading totals aloud ("2,590" -> "สองพันห้าร้อยเก้าสิบบาทถ้วน") */

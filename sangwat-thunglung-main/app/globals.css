@@ -201,3 +201,4 @@ button:disabled{opacity:.5;cursor:not-allowed}
 .vo-empty{font-size:16px;color:#8b948e}
 @media(max-width:520px){.vo-today{flex-wrap:wrap}.vo-summary-btn{width:100%;justify-content:center}.vo-sum-total strong{font-size:38px}}
 @media(max-width:520px){.vo-billcard-actions button{flex-direction:column;gap:3px;font-size:14px;padding:9px 2px;white-space:nowrap}}
+.vo-error{white-space:pre-line}

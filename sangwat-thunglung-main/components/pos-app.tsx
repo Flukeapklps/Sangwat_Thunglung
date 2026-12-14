@@ -63,6 +63,14 @@ function returnStock(products: Product[], orders: Order[]) {
   })
 }
 
+// bill numbers must be unique even when several bills are saved in the same millisecond
+// (one recording can hold several bills); Google Sheet skips an order id it already has
+let lastOrderStamp = 0
+function newOrderId() {
+  lastOrderStamp = Math.max(Date.now(), lastOrderStamp + 1)
+  return `POS-${lastOrderStamp}`
+}
+
 export default function PosApp() {
   const [hydrated, setHydrated] = useState(false)
   const [tab, setTab] = useState<Tab>('voice')
@@ -306,7 +314,7 @@ export default function PosApp() {
     }
 
     const total = round2(lines.reduce((s, i) => s + i.price * i.qty, 0))
-    const order: Order = { id: `POS-${Date.now()}`, customer: name, createdAt: new Date().toISOString(), items: lines, total }
+    const order: Order = { id: newOrderId(), customer: name, createdAt: new Date().toISOString(), items: lines, total }
 
     setOrders((xs) => [order, ...xs])
     // deduct stock immediately; status flips to "out of stock" automatically when it reaches 0
