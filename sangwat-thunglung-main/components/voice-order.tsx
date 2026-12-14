@@ -295,8 +295,21 @@ export function VoiceOrder({ products, customers, orders, onSave, onDelete, onOp
     setPhoto({ label: 'กำลังเตรียมรูป', value: 0, file, rotate })
     try {
       const { readBillPhoto } = await import('@/lib/ocr-engine')
-      const res = await readBillPhoto(file, (label, value) => setPhoto((p) => p && { ...p, label, value }), rotate)
-      const bill = parseBillText(res.text, products, customers)
+      // a bill photographed sideways reads as nonsense with low confidence: turn the picture and read again by itself,
+      // then keep the reading the engine is surest about
+      const turns = rotate ? [rotate] : [0, 90, 270]
+      let best: { res: { text: string; confidence: number; preview: string }; bill: ReturnType<typeof parseBillText>; turn: number } | null = null
+      for (const turn of turns) {
+        const label = turn === turns[0] ? '' : 'หมุนรูปแล้วลองอ่านอีกครั้ง · '
+        const res = await readBillPhoto(file, (l, value) => setPhoto((p) => p && { ...p, label: label + l, value }), turn)
+        const bill = parseBillText(res.text, products, customers)
+        const score = (bill.lines.length ? 100 : 0) + res.confidence
+        if (!best || score > (best.bill.lines.length ? 100 : 0) + best.res.confidence) best = { res, bill, turn }
+        if (bill.lines.length && res.confidence >= 55) break
+      }
+      const { res, bill } = best!
+      // tried upright and both sides already: the button then tries upside down
+      rotate = !bill.lines.length && turns.length > 1 ? 90 : best!.turn
       if (!bill.lines.length) {
         setPhoto({ label: '', value: 0, file, rotate, failed: res.text.trim() ? 'อ่านตัวหนังสือได้ แต่ไม่พบรายการสินค้าในรูป' : 'อ่านตัวหนังสือในรูปไม่ออก' })
         return
@@ -404,6 +417,7 @@ export function VoiceOrder({ products, customers, orders, onSave, onDelete, onOp
             <p className="vo-error">{photo.failed}</p>
             <div>
               <button onClick={() => readPhoto(photo.file!, (photo.rotate + 90) % 360)}><RotateCw size={18} /> หมุนรูปแล้วอ่านใหม่</button>
+              <button onClick={() => { setPhoto(null); start() }}><Mic size={18} /> พูดรายการแทน</button>
               <button onClick={() => { setPhoto(null); setEditor({ title: 'กรอกบิลเอง', customer: '', lines: [], saveLabel: 'บันทึกบิล' }) }}><Pencil size={18} /> กรอกบิลเอง</button>
             </div>
           </div>

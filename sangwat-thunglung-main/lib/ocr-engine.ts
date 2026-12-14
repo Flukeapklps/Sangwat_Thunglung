@@ -42,7 +42,7 @@ async function loadImage(file: Blob): Promise<CanvasImageSource & { width: numbe
 }
 
 /**
- * Photo -> clean black-and-white page: right size, grey, shadows evened out
+ * Photo -> clean page: right size, grey, shadows evened out
  * (each pixel is compared with the brightness around it, so a shadow across the bill does not hide the text).
  */
 export async function prepareBillImage(file: Blob, rotate = 0) {
@@ -79,7 +79,9 @@ export async function prepareBillImage(file: Blob, rotate = 0) {
       const x0 = Math.max(0, x - r), x1 = Math.min(W, x + r + 1)
       const sum = integ[y1 * (W + 1) + x1] - integ[y0 * (W + 1) + x1] - integ[y1 * (W + 1) + x0] + integ[y0 * (W + 1) + x0]
       const mean = sum / ((x1 - x0) * (y1 - y0))
-      const v = gray[y * W + x] < mean * 0.86 && gray[y * W + x] < 200 ? 0 : 255
+      // stretch each pixel against its surroundings: paper -> white, ink -> dark, shadows evened out,
+      // but the soft edges of the letters are kept (reads Thai vowels and tone marks better than pure black/white)
+      const v = Math.max(0, Math.min(255, ((gray[y * W + x] - mean * 0.75) / (mean * 0.25 + 1)) * 255))
       px[y * W * 4 + x * 4] = px[y * W * 4 + x * 4 + 1] = px[y * W * 4 + x * 4 + 2] = v
     }
   }

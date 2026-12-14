@@ -210,7 +210,7 @@ button:disabled{opacity:.5;cursor:not-allowed}
 .vo-photo:disabled{opacity:.5}
 .vo-progress{display:grid;gap:8px;font-size:17px;color:#315e49;font-weight:600}
 .vo-progress div{height:12px;background:#edf1eb;border-radius:10px;overflow:hidden}.vo-progress i{display:block;height:100%;background:linear-gradient(90deg,#3f7a5e,#c99838);border-radius:10px;transition:width .3s}
-.vo-photo-fail{display:grid;gap:8px}.vo-photo-fail div{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.vo-photo-fail{display:grid;gap:8px}.vo-photo-fail div{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
 .vo-photo-fail button{display:flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--line);background:#f7f9f5;border-radius:12px;padding:12px 6px;font-size:15px;cursor:pointer;font-family:inherit;color:#3b4a42}
 .vo-billcard-actions{grid-template-columns:repeat(4,1fr)}
 .vo-billrow-wrap{display:flex;align-items:center;gap:8px;border-top:1px solid #eef1ec}.vo-billrow-wrap .vo-billrow{border-top:0;flex:1;min-width:0}
