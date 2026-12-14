@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BookOpen, ChevronLeft, ChevronRight, HelpCircle, Play, Volume2, VolumeX, X } from 'lucide-react'
 
-type Tab = 'overview' | 'products' | 'orders' | 'insights'
+type Tab = 'voice' | 'overview' | 'products' | 'orders' | 'insights'
 
 type Step = {
   /** page to switch to before this step */
@@ -26,6 +26,16 @@ type Topic = { id: string; icon: string; title: string; desc: string; tabs: Tab[
 const NAV = '.sidebar nav button'
 
 const TOPICS: Topic[] = [
+  {
+    id: 'voice', icon: '🎤', title: 'สั่งด้วยเสียง', desc: 'พูดรายการ แล้วได้บิลพร้อมยอดรวม', tabs: ['voice'],
+    steps: [
+      { tab: 'voice', sel: '.vo-mic', title: 'กดปุ่มไมค์', text: 'กดปุ่มไมค์ใหญ่ แล้วพูดชื่อลูกค้า ตามด้วยสินค้าและจำนวน เช่น ลุงชัย ข้าวเหนียว ตราเสือดำ สองถุง หอมมะลิ ห้ากิโล พูดจบแล้วรอสักครู่' },
+      { sel: '.vo-today', title: 'ยอดวันนี้', text: 'ด้านบนบอกว่าวันนี้ขายได้เท่าไร กี่บิลแล้ว' },
+      { sel: '.vo-line', title: 'ตรวจรายการ', text: 'ระบบแสดงสินค้าที่ได้ยิน กดบวก หรือลบ เพื่อแก้จำนวน กดถุง หรือกิโล เพื่อเปลี่ยนหน่วย กดถังขยะเพื่อเอารายการออก', missing: 'ยังไม่มีรายการ ลองกดปุ่มไมค์แล้วพูดก่อน' },
+      { sel: '.vo-total', title: 'ยอดรวม', text: 'ตรงนี้คือยอดรวมของบิล กดรูปลำโพงเพื่อให้อ่านยอดให้ฟัง', missing: 'เมื่อพูดรายการแล้ว ยอดรวมจะขึ้นตรงนี้' },
+      { sel: '.vo-save', title: 'บันทึกบิล', text: 'ถ้าถูกต้อง กดบันทึกบิล สต็อกจะลดเอง และยอดจะเข้ารายงาน ถ้าจะพูดเพิ่ม กดปุ่มไมค์อีกครั้ง', missing: 'เมื่อมีรายการแล้ว จะมีปุ่มบันทึกบิลตรงนี้' },
+    ],
+  },
   {
     id: 'intro', icon: '🧭', title: 'รู้จักหน้าจอและเมนู', desc: 'เมนูหลักแต่ละปุ่มทำอะไร', tabs: ['overview'],
     steps: [

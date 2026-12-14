@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   BarChart3, BookOpen, CalendarDays, ChevronLeft, ChevronRight, CirclePlus, Cloud, Download, Edit3, FileSpreadsheet, FileUp, ImageOff,
-  LayoutDashboard, Minus, Package, PackagePlus, Plus, RefreshCw, Search, Settings, ShoppingCart, Store, Trash2, Upload, X,
+  LayoutDashboard, Mic, Minus, Package, PackagePlus, Plus, RefreshCw, Search, Settings, ShoppingCart, Store, Trash2, Upload, X,
 } from 'lucide-react'
 import {
   type Cart, categoryOf, compressImage, dailySummary, type DateRange, DEFAULT_CATEGORY, formatDateKey, formatDateTime,
@@ -14,6 +14,7 @@ import {
 import { type Diagnosis, diagnoseSheet, fetchSheet, postSheet, type SheetAction, type SheetData, type SheetMode, SheetRejected, withDate } from '@/lib/sync'
 import { OrderDetailModal } from '@/components/order-detail'
 import { HelpCenter } from '@/components/help-center'
+import { VoiceOrder } from '@/components/voice-order'
 
 // the shop's shared Google Sheet – every device connects here automatically
 const DEFAULT_SHEET_URL = 'https://script.google.com/macros/s/AKfycbxF0l9Njl_DsAZOwyfvh80cRFBron_v-SvsMrkpA1ERQrSQ6RXA68ljqAUFanGcW88WDg/exec'
@@ -34,7 +35,7 @@ const KEYS = {
   linked: 'sangwat-sheet-linked', // url of the sheet that already received the local data
 }
 
-type Tab = 'overview' | 'products' | 'orders' | 'insights'
+type Tab = 'voice' | 'overview' | 'products' | 'orders' | 'insights'
 type SyncState = 'syncing' | 'online' | 'readonly' | 'pending' | 'offline'
 type Detail = { order: Order; justCreated?: boolean }
 type DeleteRequest = { orders: Order[]; title: string }
@@ -64,7 +65,7 @@ function returnStock(products: Product[], orders: Order[]) {
 
 export default function PosApp() {
   const [hydrated, setHydrated] = useState(false)
-  const [tab, setTab] = useState<Tab>('overview')
+  const [tab, setTab] = useState<Tab>('voice')
   const [products, setProducts] = useState<Product[]>([])
   const [orders, setOrders] = useState<Order[]>([])
   const [deleted, setDeleted] = useState<string[]>([])
@@ -290,30 +291,36 @@ export default function PosApp() {
     return { orders: own.length, revenue: own.reduce((s, o) => s + o.total, 0) }
   }
 
-  const submitOrder = () => {
-    const name = customer.trim()
-    if (!name) return alert('กรุณาระบุชื่อลูกค้า')
-    if (!cartItems.length) return alert('กรุณาเลือกสินค้าอย่างน้อย 1 รายการ')
-    const shortage = cartItems.find((i) => {
-      const p = productById.get(i.id)
-      return !p || i.qty > stockOf(p, i.unit)
-    })
-    if (shortage) return alert(`สต็อก "${shortage.name}" ไม่เพียงพอ`)
+  /** saves an order: deducts stock right away, queues it for Google Sheet, opens the bill. Returns null when it cannot be saved */
+  const placeOrder = (customerName: string, items: OrderItem[]): Order | null => {
+    const name = customerName.trim()
+    if (!name) { alert('กรุณาระบุชื่อลูกค้า'); return null }
+    const lines = items.filter((i) => i.qty > 0)
+    if (!lines.length) { alert('กรุณาเลือกสินค้าอย่างน้อย 1 รายการ'); return null }
+    const need = new Map<string, { bag: number; kg: number }>()
+    for (const i of lines) { const n = need.get(i.id) ?? { bag: 0, kg: 0 }; n[i.unit] += i.qty; need.set(i.id, n) }
+    for (const [id, n] of need) {
+      const p = productById.get(id)
+      if (!p || n.bag > stockOf(p, 'bag') || n.kg > stockOf(p, 'kg')) { alert(`สต็อก "${p?.name ?? id}" ไม่เพียงพอ`); return null }
+    }
 
-    const total = round2(cartItems.reduce((s, i) => s + i.price * i.qty, 0))
-    const order: Order = { id: `POS-${Date.now()}`, customer: name, createdAt: new Date().toISOString(), items: cartItems, total }
+    const total = round2(lines.reduce((s, i) => s + i.price * i.qty, 0))
+    const order: Order = { id: `POS-${Date.now()}`, customer: name, createdAt: new Date().toISOString(), items: lines, total }
 
     setOrders((xs) => [order, ...xs])
     // deduct stock immediately; status flips to "out of stock" automatically when it reaches 0
     setProducts((ps) => ps.map((p) => {
-      const q = cart[p.id]
-      if (!q) return p
-      return withStatus({ ...p, bagStock: p.bagStock - (q.bag || 0), kgStock: p.kgStock - (q.kg || 0), updatedAt: Date.now() })
+      const n = need.get(p.id)
+      if (!n) return p
+      return withStatus({ ...p, bagStock: p.bagStock - n.bag, kgStock: p.kgStock - n.kg, updatedAt: Date.now() })
     }))
     enqueue({ type: 'upsertOrders', orders: [withDate(order)], deductStock: true })
-    setCart({})
-    setCustomer('')
     setDetail({ order, justCreated: true })
+    return order
+  }
+
+  const submitOrder = () => {
+    if (placeOrder(customer, cartItems)) { setCart({}); setCustomer('') }
   }
 
   const deleteOrders = (list: Order[], restock: boolean) => {
@@ -392,8 +399,9 @@ export default function PosApp() {
 
   const openOrder = (o: Order) => setDetail({ order: o })
 
-  const titles: Record<Tab, string> = { overview: 'ภาพรวมร้านค้า', products: 'สินค้า & สต็อก', orders: 'สร้างออเดอร์', insights: 'ยอดขาย' }
+  const titles: Record<Tab, string> = { voice: 'สั่งด้วยเสียง', overview: 'ภาพรวมร้านค้า', products: 'สินค้า & สต็อก', orders: 'สร้างออเดอร์', insights: 'ยอดขาย' }
   const nav: [Tab, string, typeof LayoutDashboard][] = [
+    ['voice', 'สั่งด้วยเสียง', Mic],
     ['overview', 'ภาพรวม', LayoutDashboard],
     ['products', 'สินค้า & สต็อก', Package],
     ['orders', 'สร้างออเดอร์', ShoppingCart],
@@ -466,6 +474,10 @@ export default function PosApp() {
           </div>
         )}
         {!hydrated ? <p className="empty">กำลังโหลดข้อมูล...</p> : <>
+          {tab === 'voice' && (() => {
+            const today = orders.filter((o) => inRange(o.createdAt, { from: todayKey(), to: todayKey() }))
+            return <VoiceOrder products={products} customers={customers} todayTotal={today.reduce((s, o) => s + o.total, 0)} todayCount={today.length} onSave={(c, items) => !!placeOrder(c, items)} />
+          })()}
           {tab === 'overview' && <Overview orders={orders} products={products} sync={sync} go={setTab} onAddProduct={() => { setTab('products'); setModal(null) }} onOpenOrder={openOrder} clearToday={() => askDelete(orders.filter((o) => inRange(o.createdAt, { from: todayKey(), to: todayKey() })), `ออเดอร์วันนี้ (${formatDateKey(todayKey())})`)} />}
           {tab === 'products' && <Products products={products} categories={categories} onAdd={() => setModal(null)} onEdit={setModal} onDelete={deleteProduct} />}
           {tab === 'orders' && <Orders products={products} categories={categories} cart={cart} cartItems={cartItems} cartTotal={cartTotal} setQty={setQty} customer={customer} setCustomer={setCustomer} customers={customers} clearCart={() => setCart({})} submit={submitOrder} />}
