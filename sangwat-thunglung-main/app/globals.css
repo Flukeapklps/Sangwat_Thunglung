@@ -169,3 +169,35 @@ button:disabled{opacity:.5;cursor:not-allowed}
 .vo{grid-template-columns:minmax(0,1fr)}.vo>*{min-width:0}
 @media(max-width:520px){.vo-total{flex-wrap:wrap;row-gap:2px}.vo-total span{width:100%;font-size:16px}.vo-total strong{text-align:left}.vo-mic-card,.vo-bill{padding-left:14px;padding-right:14px}.vo-line{padding:12px}.vo-unit button{padding:12px 14px}.vo-qty span{min-width:52px}}
 .vo input,.vo select{min-width:0;width:100%;box-sizing:border-box}.vo-type input{width:auto}.vo-line-top b{min-width:0;overflow-wrap:anywhere}.vo-bill>*,.vo-line>*{min-width:0}
+/* ---- voice bills & daily summary ---- */
+.vo-today{justify-content:space-between;align-items:center}.vo-today>div{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.vo-summary-btn{flex:none;display:flex;align-items:center;gap:6px;border:0;border-radius:14px;background:#c99838;color:#fff;font-size:18px;font-weight:700;padding:12px 16px;cursor:pointer;font-family:inherit}
+.vo-type{flex-direction:column;align-items:stretch;text-align:left}.vo-type p{margin:0;font-size:14px;color:#5c6b62;line-height:1.6}
+.vo-type textarea{border:1px solid #d9dfd7;border-radius:12px;padding:12px;font-size:18px;font-family:inherit;resize:vertical;width:100%;box-sizing:border-box}
+.vo-bills h3,.vo-panel h3{font-size:18px;margin:0 0 10px;color:#315e49}
+.vo-billcard{background:#fff;border:1px solid var(--line);border-radius:18px;padding:14px;margin-bottom:10px}
+.vo-billcard.new{border:2px solid #2f8a4e;box-shadow:0 6px 18px #2f8a4e22}
+.vo-billcard-top{display:flex;justify-content:space-between;align-items:center;gap:10px}.vo-billcard-top span{min-width:0}.vo-billcard-top b{display:block;font-size:20px}.vo-billcard-top small{font-size:14px;color:#8b948e}.vo-billcard-top strong{font-size:26px;color:#315e49;white-space:nowrap}
+.vo-billcard ul{list-style:none;margin:10px 0;padding:0;border-top:1px solid #eef1ec}
+.vo-billcard li{display:grid;grid-template-columns:1fr auto;gap:2px 10px;padding:8px 0;border-bottom:1px solid #eef1ec;font-size:16px}
+.vo-billcard li span:first-child{grid-column:1/-1;font-weight:600}.vo-billcard li span:nth-child(2){color:#77847b}.vo-billcard li b{text-align:right}
+.vo-billcard-actions{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.vo-billcard-actions button{display:flex;align-items:center;justify-content:center;gap:5px;border:1px solid var(--line);background:#f7f9f5;border-radius:12px;padding:11px 4px;font-size:15px;cursor:pointer;font-family:inherit;color:#3b4a42}
+.vo-billcard-actions button.danger{background:#fbefec;border-color:#f3d3ca;color:#a1402c}
+.vo-back{justify-self:start;display:flex;align-items:center;gap:4px;border:0;background:none;color:#315e49;font-size:18px;font-weight:600;cursor:pointer;font-family:inherit;padding:4px 0}
+.vo-day{display:flex;align-items:center;justify-content:space-between;background:#fff;border:1px solid var(--line);border-radius:16px;padding:8px}
+.vo-day b{font-size:18px;text-align:center}.vo-day button{width:48px;height:48px;border-radius:12px;border:1px solid var(--line);background:#f7f9f5;display:grid;place-items:center;cursor:pointer;color:#315e49}.vo-day button:disabled{opacity:.35}
+.vo-sum-total{background:#315e49;color:#fff;border-radius:20px;padding:20px;display:grid;justify-items:center;gap:4px;text-align:center}
+.vo-sum-total span{font-size:18px;color:#cfe0d0}.vo-sum-total strong{font-size:44px;color:#ffe3a3;line-height:1.2}.vo-sum-total small{font-size:16px;color:#cfe0d0}
+.vo-sum-total button{margin-top:10px;display:flex;align-items:center;gap:6px;border:0;border-radius:30px;background:#ffffff26;color:#fff;font-size:17px;padding:10px 18px;cursor:pointer;font-family:inherit}
+.vo-panel{background:#fff;border:1px solid var(--line);border-radius:18px;padding:16px}
+.vo-cust{padding:10px 0;border-top:1px solid #eef1ec}.vo-cust:first-of-type{border-top:0}
+.vo-cust-top{display:flex;justify-content:space-between;align-items:baseline;gap:10px}.vo-cust-top b{font-size:19px;min-width:0;overflow-wrap:anywhere}.vo-cust-top strong{font-size:22px;color:#315e49;white-space:nowrap}
+.vo-bar{height:10px;background:#eef1ec;border-radius:10px;margin:6px 0 4px;overflow:hidden}.vo-bar i{display:block;height:100%;background:#d5ad61;border-radius:10px}
+.vo-cust small{font-size:14px;color:#8b948e}
+.vo-prod{display:grid;grid-template-columns:1fr auto auto;gap:10px;padding:9px 0;border-top:1px solid #eef1ec;font-size:16px;align-items:baseline}.vo-prod:first-of-type{border-top:0}.vo-prod span:first-child{min-width:0;overflow-wrap:anywhere}.vo-prod span:nth-child(2){color:#77847b}
+.vo-billrow{width:100%;display:flex;justify-content:space-between;align-items:center;gap:10px;border:0;border-top:1px solid #eef1ec;background:none;padding:12px 0;text-align:left;cursor:pointer;font-family:inherit;color:inherit}
+.vo-billrow b{display:block;font-size:18px}.vo-billrow small{font-size:14px;color:#8b948e}.vo-billrow strong{font-size:20px;white-space:nowrap}
+.vo-empty{font-size:16px;color:#8b948e}
+@media(max-width:520px){.vo-today{flex-wrap:wrap}.vo-summary-btn{width:100%;justify-content:center}.vo-sum-total strong{font-size:38px}}
+@media(max-width:520px){.vo-billcard-actions button{flex-direction:column;gap:3px;font-size:14px;padding:9px 2px;white-space:nowrap}}

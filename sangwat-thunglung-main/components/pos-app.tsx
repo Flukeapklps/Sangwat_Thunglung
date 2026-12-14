@@ -292,13 +292,14 @@ export default function PosApp() {
   }
 
   /** saves an order: deducts stock right away, queues it for Google Sheet, opens the bill. Returns null when it cannot be saved */
-  const placeOrder = (customerName: string, items: OrderItem[]): Order | null => {
+  const placeOrder = (customerName: string, items: OrderItem[], opts: { openBill?: boolean } = {}): Order | null => {
     const name = customerName.trim()
     if (!name) { alert('กรุณาระบุชื่อลูกค้า'); return null }
     const lines = items.filter((i) => i.qty > 0)
     if (!lines.length) { alert('กรุณาเลือกสินค้าอย่างน้อย 1 รายการ'); return null }
     const need = new Map<string, { bag: number; kg: number }>()
-    for (const i of lines) { const n = need.get(i.id) ?? { bag: 0, kg: 0 }; n[i.unit] += i.qty; need.set(i.id, n) }
+    // lines that are not shop products (id 'custom:…', e.g. spoken items not in the list) have no stock to check
+    for (const i of lines) { if (i.id.startsWith('custom:')) continue; const n = need.get(i.id) ?? { bag: 0, kg: 0 }; n[i.unit] += i.qty; need.set(i.id, n) }
     for (const [id, n] of need) {
       const p = productById.get(id)
       if (!p || n.bag > stockOf(p, 'bag') || n.kg > stockOf(p, 'kg')) { alert(`สต็อก "${p?.name ?? id}" ไม่เพียงพอ`); return null }
@@ -315,7 +316,7 @@ export default function PosApp() {
       return withStatus({ ...p, bagStock: p.bagStock - n.bag, kgStock: p.kgStock - n.kg, updatedAt: Date.now() })
     }))
     enqueue({ type: 'upsertOrders', orders: [withDate(order)], deductStock: true })
-    setDetail({ order, justCreated: true })
+    if (opts.openBill !== false) setDetail({ order, justCreated: true })
     return order
   }
 
@@ -475,8 +476,7 @@ export default function PosApp() {
         )}
         {!hydrated ? <p className="empty">กำลังโหลดข้อมูล...</p> : <>
           {tab === 'voice' && (() => {
-            const today = orders.filter((o) => inRange(o.createdAt, { from: todayKey(), to: todayKey() }))
-            return <VoiceOrder products={products} customers={customers} todayTotal={today.reduce((s, o) => s + o.total, 0)} todayCount={today.length} onSave={(c, items) => !!placeOrder(c, items)} />
+            return <VoiceOrder products={products} customers={customers} orders={orders} onSave={(c, items) => placeOrder(c, items, { openBill: false })} onDelete={(o) => deleteOrders([o], true)} onOpenBill={openOrder} />
           })()}
           {tab === 'overview' && <Overview orders={orders} products={products} sync={sync} go={setTab} onAddProduct={() => { setTab('products'); setModal(null) }} onOpenOrder={openOrder} clearToday={() => askDelete(orders.filter((o) => inRange(o.createdAt, { from: todayKey(), to: todayKey() })), `ออเดอร์วันนี้ (${formatDateKey(todayKey())})`)} />}
           {tab === 'products' && <Products products={products} categories={categories} onAdd={() => setModal(null)} onEdit={setModal} onDelete={deleteProduct} />}
