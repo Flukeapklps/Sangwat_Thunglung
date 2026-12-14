@@ -6,6 +6,7 @@ minimumReleaseAgeExclude:
 
 allowBuilds:
   core-js: false
+  tesseract.js: false
 
 overrides:
   dompurify: '>=3.5.0'

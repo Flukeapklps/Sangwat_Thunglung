@@ -5,9 +5,31 @@
 // Built for older users: big buttons, big numbers, totals read aloud, nothing that costs money
 // (speech recognition and speech come from the phone / browser itself).
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { BarChart3, ChevronLeft, ChevronRight, FileText, Keyboard, Mic, Square, Trash2, Volume2 } from 'lucide-react'
+import { BarChart3, Camera, ChevronLeft, ChevronRight, FileText, ImageUp, Keyboard, Mic, Pencil, RotateCw, Square, Trash2, Volume2 } from 'lucide-react'
 import { dateKeyOf, formatDateKey, money, type Order, type OrderItem, type Product, shiftDays, todayKey, unitPrice } from '@/lib/pos'
 import { bahtText, parseVoiceBills, type VoiceItem, type VoiceParse, vocabScore } from '@/lib/voice-order'
+import { parseBillText } from '@/lib/bill-text'
+import { BillEditor, type EditLine, lineKey, linesFromItems } from './bill-editor'
+
+export type SaveOptions = { replace?: Order; onShort?: (names: string[]) => void }
+type EditorState = {
+  title: string; subtitle?: string; customer: string; lines: EditLine[]; saveLabel: string
+  statedTotal?: number | null; image?: string; rawText?: string; replace?: Order
+}
+
+/**
+ * Joins what was heard so far with the next piece. Some phones repeat earlier words when listening restarts
+ * (iPhone) or send the same phrase twice (Android): those repeats are dropped instead of doubling the order.
+ */
+export function joinHeard(prev: string, next: string) {
+  const a = prev.trim(), b = next.trim()
+  if (!a) return b
+  if (!b) return a
+  if (b.startsWith(a)) return b
+  if (b.length >= 6 && a.endsWith(b)) return a
+  for (let k = Math.min(a.length, b.length) - 1; k >= 8; k--) if (a.endsWith(b.slice(0, k))) return a + b.slice(k)
+  return `${a} ${b}`
+}
 
 type Recognition = {
   lang: string; interimResults: boolean; continuous: boolean; maxAlternatives: number
@@ -35,7 +57,7 @@ const unitWord = (u: 'bag' | 'kg') => (u === 'bag' ? 'ถุง' : 'กก.')
 
 export function VoiceOrder({ products, customers, orders, onSave, onDelete, onOpenBill }: {
   products: Product[]; customers: string[]; orders: Order[]
-  onSave: (customer: string, items: OrderItem[]) => Order | null
+  onSave: (customer: string, items: OrderItem[], opts?: SaveOptions) => Order | null
   onDelete: (o: Order) => void
   onOpenBill: (o: Order) => void
 }) {
@@ -48,6 +70,11 @@ export function VoiceOrder({ products, customers, orders, onSave, onDelete, onOp
   const [typing, setTyping] = useState(false)
   const [typed, setTyped] = useState('')
   const [supported, setSupported] = useState(true)
+  const [editor, setEditor] = useState<EditorState | null>(null)
+  const [photo, setPhoto] = useState<{ label: string; value: number; file?: File; rotate: number; failed?: string } | null>(null)
+  const cameraRef = useRef<HTMLInputElement>(null)
+  const galleryRef = useRef<HTMLInputElement>(null)
+  const wakeRef = useRef<any>(null)
 
   // Listening is a chain of short recognition sessions: each one ends after a phrase or a pause,
   // and a new one starts at once until stop is pressed. Every session carries a number, so events
@@ -63,27 +90,41 @@ export function VoiceOrder({ products, customers, orders, onSave, onDelete, onOp
   const failRef = useRef(0)
   const stopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => { setSupported(!!getRecognition()) }, [])
-  useEffect(() => () => { wantRef.current = false; genRef.current++; try { recRef.current?.abort() } catch {} }, [])
+  useEffect(() => () => { wantRef.current = false; genRef.current++; try { recRef.current?.abort() } catch {}; releaseWake() }, [])
+  // switching to another app / locking the phone ends the recording cleanly (the bill is still made)
+  useEffect(() => {
+    const onHide = () => { if (document.hidden && wantRef.current) stop() }
+    document.addEventListener('visibilitychange', onHide)
+    return () => document.removeEventListener('visibilitychange', onHide)
+  })
+  // keep the screen on while listening, so the phone does not lock in the middle of a bill
+  const holdWake = async () => { try { wakeRef.current = await (navigator as any).wakeLock?.request('screen') } catch {} }
+  const releaseWake = () => { try { wakeRef.current?.release() } catch {}; wakeRef.current = null }
 
   const byId = useMemo(() => new Map(products.map((p) => [p.id, p])), [products])
   const today = todayKey()
   const todays = orders.filter((o) => dateKeyOf(o.createdAt) === today)
   const todayTotal = todays.reduce((s, o) => s + o.total, 0)
 
-  /** one bill: speech parse -> bill lines -> saved; returns the saved order or an error text */
-  const saveParsed = (r: VoiceParse): { order?: Order; error?: string } => {
+  const shortNotes = useRef<string[]>([])
+  const onShort = (names: string[]) => { shortNotes.current.push(...names) }
+
+  /** one bill: speech parse -> bill lines -> saved. A bill with a line that has no price opens the check screen instead */
+  const saveParsed = (r: VoiceParse): { order?: Order; check?: EditorState; error?: string } => {
     const lines: OrderItem[] = []
-    const noPrice: string[] = []
+    const edit: EditLine[] = []
+    let noPrice = false
     r.items.forEach((it: VoiceItem, k) => {
       const p = it.productId ? byId.get(it.productId) : undefined
       const name = it.name ?? (p ? (p.brand?.trim() ? `${p.name} ${p.brand}` : p.name) : 'สินค้า')
       const price = it.price ?? (p ? unitPrice(p, it.unit) : 0)
-      if (!price) noPrice.push(name)
+      if (!price) noPrice = true
       lines.push({ id: p ? p.id : `custom:${Date.now()}-${k}`, name, unit: it.unit, qty: it.qty, price })
+      edit.push({ key: lineKey(), productId: p ? p.id : '', name, unit: it.unit, qty: it.qty, price, unsure: !price })
     })
-    if (noPrice.length) return { error: `ไม่รู้ราคาของ "${noPrice.join('", "')}" ลองพูดใหม่พร้อมราคา เช่น "1 ถุง 1,500 บาท"` }
-    const order = onSave(r.customer || 'ลูกค้าทั่วไป', lines)
-    return order ? { order } : { error: 'บันทึกไม่ได้ ลองตรวจสต็อกสินค้า' }
+    if (noPrice) return { check: { title: 'ใส่ราคาให้ครบก่อนบันทึก', subtitle: 'ระบบไม่ได้ยินราคาของบางรายการ', customer: r.customer, lines: edit, saveLabel: 'บันทึกบิล' } }
+    const order = onSave(r.customer || 'ลูกค้าทั่วไป', lines, { onShort })
+    return order ? { order } : { error: 'บันทึกบิลไม่ได้' }
   }
 
   /** speech text -> one or more bills ("บิลใหม่" / "คนต่อไป" start the next bill) */
@@ -98,15 +139,24 @@ export function VoiceOrder({ products, customers, orders, onSave, onDelete, onOp
     }
     const saved: Order[] = []
     const problems: string[] = []
+    let check: EditorState | null = null
+    shortNotes.current = []
     for (const r of parsed) {
       const res = saveParsed(r)
       if (res.order) saved.push(res.order)
+      else if (res.check && !check) check = res.check
+      else if (res.check) problems.push(`${r.customer || 'บิล'}: ไม่ได้ยินราคา ลองพูดบิลนี้ใหม่พร้อมราคา`)
       else if (res.error) problems.push(`${r.customer || 'บิล'}: ${res.error}`)
     }
     setError(problems.join('\n'))
     const unknown = parsed.flatMap((r) => r.unknown)
-    setNotice(saved.length && unknown.length ? `ไม่เข้าใจคำว่า: ${unknown.join(', ')}` : '')
-    if (!saved.length) { say('ไม่ได้ยินราคา หรือบันทึกไม่ได้ ลองพูดใหม่นะคะ'); return }
+    const notes = [
+      ...(unknown.length ? [`ไม่เข้าใจคำว่า: ${unknown.join(', ')}`] : []),
+      ...(shortNotes.current.length ? [`สต็อกในระบบไม่พอ: ${[...new Set(shortNotes.current)].join(', ')} (บันทึกขายแล้ว สต็อกเป็น 0 ไปเติมสต็อกได้ที่หน้าสินค้า)`] : []),
+    ]
+    setNotice(saved.length || check ? notes.join('\n') : '')
+    if (check) setEditor(check)
+    if (!saved.length) { say(check ? 'กรุณาใส่ราคาให้ครบ แล้วกดบันทึกค่ะ' : 'ไม่ได้ยินราคา หรือบันทึกไม่ได้ ลองพูดใหม่นะคะ'); return }
     setLastId(saved[saved.length - 1].id)
     const sum = saved.reduce((x, o) => x + o.total, 0)
     say(saved.length === 1
@@ -143,12 +193,12 @@ export function VoiceOrder({ products, customers, orders, onSave, onDelete, onOp
       heardSomething = true
       let fin = '', interim = ''
       for (let i = 0; i < e.results.length; i++) {
-        if (e.results[i].isFinal) fin += `${bestGuess(e.results[i])} `
-        else interim += e.results[i][0]?.transcript ?? ''
+        if (e.results[i].isFinal) fin = joinHeard(fin, bestGuess(e.results[i]))
+        else interim = joinHeard(interim, e.results[i][0]?.transcript ?? '')
       }
       sessionRef.current = fin
       interimRef.current = interim
-      setLive(`${committedRef.current}${fin}${interim}`.trim())
+      setLive(joinHeard(joinHeard(committedRef.current, fin), interim))
     }
     rec.onerror = (e: any) => {
       if (gen !== genRef.current) return
@@ -164,8 +214,8 @@ export function VoiceOrder({ products, customers, orders, onSave, onDelete, onOp
     }
     rec.onend = () => {
       if (gen !== genRef.current) return
-      const heard = sessionRef.current || interimRef.current
-      if (heard) committedRef.current += `${heard} `
+      // words still "in progress" when the session closed are kept too
+      committedRef.current = joinHeard(committedRef.current, joinHeard(sessionRef.current, interimRef.current))
       sessionRef.current = ''
       interimRef.current = ''
       recRef.current = null
@@ -197,7 +247,8 @@ export function VoiceOrder({ products, customers, orders, onSave, onDelete, onOp
     try { recRef.current?.abort() } catch {}
     recRef.current = null
     setListening(false)
-    const text = `${committedRef.current}${sessionRef.current || interimRef.current}`.trim()
+    releaseWake()
+    const text = joinHeard(committedRef.current, joinHeard(sessionRef.current, interimRef.current))
     committedRef.current = ''; sessionRef.current = ''; interimRef.current = ''
     if (text) { setLive(text); createBills(text) }
     else if (!lastErrorRef.current.startsWith('not-allowed')) setError('ไม่ได้ยินเสียงพูด ลองกดปุ่มไมค์แล้วพูดใกล้ๆ มือถืออีกครั้ง')
@@ -218,6 +269,7 @@ export function VoiceOrder({ products, customers, orders, onSave, onDelete, onOp
     setLive(''); setError(''); setNotice('')
     wantRef.current = true
     setListening(true)
+    holdWake()
     setTimeout(() => begin(), 250)
   }
 
@@ -236,7 +288,76 @@ export function VoiceOrder({ products, customers, orders, onSave, onDelete, onOp
     if (lastId === o.id) setLastId(null)
   }
 
-  if (view === 'summary') return <Summary orders={orders} onBack={() => setView('speak')} onOpenBill={onOpenBill} />
+  // ---------------------------------------------------------------- bill photo
+
+  const readPhoto = async (file: File, rotate = 0) => {
+    setError(''); setNotice('')
+    setPhoto({ label: 'กำลังเตรียมรูป', value: 0, file, rotate })
+    try {
+      const { readBillPhoto } = await import('@/lib/ocr-engine')
+      const res = await readBillPhoto(file, (label, value) => setPhoto((p) => p && { ...p, label, value }), rotate)
+      const bill = parseBillText(res.text, products, customers)
+      if (!bill.lines.length) {
+        setPhoto({ label: '', value: 0, file, rotate, failed: res.text.trim() ? 'อ่านตัวหนังสือได้ แต่ไม่พบรายการสินค้าในรูป' : 'อ่านตัวหนังสือในรูปไม่ออก' })
+        return
+      }
+      setPhoto(null)
+      const unsure = bill.lines.filter((l) => l.unsure).length
+      setEditor({
+        title: 'ตรวจบิลจากรูป',
+        subtitle: unsure ? `อ่านได้ ${bill.lines.length} รายการ · มี ${unsure} รายการที่ควรตรวจ (กรอบสีเหลือง)` : `อ่านได้ ${bill.lines.length} รายการ · ตรวจให้ถูกต้องแล้วกดบันทึก`,
+        customer: bill.customer,
+        lines: bill.lines.map((l) => ({ key: lineKey(), ...l })),
+        statedTotal: bill.statedTotal,
+        image: res.preview,
+        rawText: res.text.trim(),
+        saveLabel: 'บันทึกบิล',
+      })
+      say(`อ่านได้ ${bill.lines.length} รายการ กรุณาตรวจแล้วกดบันทึกค่ะ`)
+    } catch (e) {
+      console.error(e)
+      setPhoto({ label: '', value: 0, file, rotate, failed: 'โหลดตัวอ่านรูปไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วลองใหม่' })
+    }
+  }
+  const pickPhoto = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0]
+    e.target.value = ''
+    if (f) readPhoto(f)
+  }
+  const openPhoto = (ref: React.RefObject<HTMLInputElement | null>) => {
+    if (listening) stop()
+    import('@/lib/ocr-engine').then((m) => m.warmUpOcr()).catch(() => {})
+    ref.current?.click()
+  }
+
+  const saveFromEditor = (customer: string, items: OrderItem[]) => {
+    if (!editor) return false
+    shortNotes.current = []
+    const order = onSave(customer, items, { replace: editor.replace, onShort })
+    if (!order) return false
+    setEditor(null)
+    setLastId(order.id)
+    setError('')
+    setNotice(shortNotes.current.length ? `สต็อกในระบบไม่พอ: ${[...new Set(shortNotes.current)].join(', ')} (บันทึกขายแล้ว สต็อกเป็น 0)` : '')
+    say(`${editor.replace ? 'แก้ไขบิล' : 'บันทึกบิล'} ${order.customer} รวม ${bahtText(order.total)}`)
+    return true
+  }
+  const editBill = (o: Order) => setEditor({
+    title: 'แก้ไขบิล', subtitle: `${o.customer} · ${new Date(o.createdAt).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' })}`,
+    customer: o.customer, lines: linesFromItems(o.items, products), saveLabel: 'บันทึกการแก้ไข', replace: o,
+  })
+
+  const editorView = editor && (
+    <BillEditor
+      title={editor.title} subtitle={editor.subtitle} products={products} customers={customers}
+      initialCustomer={editor.customer} initialLines={editor.lines} statedTotal={editor.statedTotal}
+      image={editor.image} rawText={editor.rawText} saveLabel={editor.saveLabel}
+      onSave={saveFromEditor} onCancel={() => setEditor(null)}
+      onDelete={editor.replace ? () => { const o = editor.replace!; if (confirm(`ลบบิลของ ${o.customer} ยอด ฿${money(o.total)} ใช่ไหม? (สินค้าจะคืนเข้าสต็อก)`)) { onDelete(o); setEditor(null) } } : undefined}
+    />
+  )
+
+  if (view === 'summary') return <><Summary orders={orders} onBack={() => setView('speak')} onOpenBill={onOpenBill} onEdit={editBill} />{editorView}</>
 
   return (
     <div className="vo">
@@ -265,6 +386,31 @@ export function VoiceOrder({ products, customers, orders, onSave, onDelete, onOp
         {!supported && !typing && <p className="vo-error">เบราว์เซอร์นี้ฟังเสียงเองไม่ได้ (เช่น เปิดผ่านแอป LINE) ให้เปิดใน Chrome หรือ Safari หรือกด “พิมพ์ด้วยไมค์คีย์บอร์ด”</p>}
       </div>
 
+      <div className="vo-photo-card">
+        <div className="vo-photo-btns">
+          <button className="vo-photo" onClick={() => openPhoto(cameraRef)} disabled={!!photo && !photo.failed}><Camera size={30} /> ถ่ายรูปบิล</button>
+          <button className="vo-photo alt" onClick={() => openPhoto(galleryRef)} disabled={!!photo && !photo.failed}><ImageUp size={26} /> เลือกรูปจากเครื่อง</button>
+        </div>
+        <input ref={cameraRef} type="file" accept="image/*" capture="environment" hidden onChange={pickPhoto} />
+        <input ref={galleryRef} type="file" accept="image/*" hidden onChange={pickPhoto} />
+        {photo && !photo.failed && (
+          <div className="vo-progress" role="status">
+            <span>{photo.label}… {Math.round(photo.value * 100)}%</span>
+            <div><i style={{ width: `${Math.max(4, photo.value * 100)}%` }} /></div>
+          </div>
+        )}
+        {photo?.failed && (
+          <div className="vo-photo-fail">
+            <p className="vo-error">{photo.failed}</p>
+            <div>
+              <button onClick={() => readPhoto(photo.file!, (photo.rotate + 90) % 360)}><RotateCw size={18} /> หมุนรูปแล้วอ่านใหม่</button>
+              <button onClick={() => { setPhoto(null); setEditor({ title: 'กรอกบิลเอง', customer: '', lines: [], saveLabel: 'บันทึกบิล' }) }}><Pencil size={18} /> กรอกบิลเอง</button>
+            </div>
+          </div>
+        )}
+        {!photo && <small>ถ่ายให้เห็นบิลเต็มใบ ตรง ๆ ในที่สว่าง · บิลพิมพ์อ่านได้แม่นที่สุด ลายมือต้องเขียนชัด ๆ · ระบบจะให้ตรวจทุกครั้งก่อนบันทึก</small>}
+      </div>
+
       {todays.length > 0 && (
         <div className="vo-bills">
           <h3>บิลวันนี้</h3>
@@ -279,6 +425,7 @@ export function VoiceOrder({ products, customers, orders, onSave, onDelete, onOp
               </ul>
               <div className="vo-billcard-actions">
                 <button onClick={() => say(`บิล ${o.customer} รวม ${bahtText(o.total)}`)} aria-label="อ่านยอด"><Volume2 size={18} /> อ่านยอด</button>
+                <button onClick={() => editBill(o)}><Pencil size={18} /> แก้ไข</button>
                 <button onClick={() => onOpenBill(o)}><FileText size={18} /> บิล PDF</button>
                 <button className="danger" onClick={() => removeBill(o)}><Trash2 size={18} /> ลบบิล</button>
               </div>
@@ -286,13 +433,14 @@ export function VoiceOrder({ products, customers, orders, onSave, onDelete, onOp
           ))}
         </div>
       )}
+      {editorView}
     </div>
   )
 }
 
 // ---------------------------------------------------------------- daily summary dashboard
 
-function Summary({ orders, onBack, onOpenBill }: { orders: Order[]; onBack: () => void; onOpenBill: (o: Order) => void }) {
+function Summary({ orders, onBack, onOpenBill, onEdit }: { orders: Order[]; onBack: () => void; onOpenBill: (o: Order) => void; onEdit: (o: Order) => void }) {
   const [day, setDay] = useState(todayKey())
   const list = orders.filter((o) => dateKeyOf(o.createdAt) === day)
   const total = list.reduce((s, o) => s + o.total, 0)
@@ -354,10 +502,13 @@ function Summary({ orders, onBack, onOpenBill }: { orders: Order[]; onBack: () =
         <div className="vo-panel">
           <h3>บิลทั้งหมด</h3>
           {list.map((o) => (
-            <button className="vo-billrow" key={o.id} onClick={() => onOpenBill(o)}>
-              <span><b>{o.customer}</b><small>{new Date(o.createdAt).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })} น. · {o.items.length} รายการ</small></span>
-              <strong>฿{money(o.total)}</strong>
-            </button>
+            <div className="vo-billrow-wrap" key={o.id}>
+              <button className="vo-billrow" onClick={() => onOpenBill(o)}>
+                <span><b>{o.customer}</b><small>{new Date(o.createdAt).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })} น. · {o.items.length} รายการ</small></span>
+                <strong>฿{money(o.total)}</strong>
+              </button>
+              <button className="vo-billrow-edit" onClick={() => onEdit(o)} aria-label={`แก้ไขบิล ${o.customer}`}><Pencil size={20} /></button>
+            </div>
           ))}
         </div>
       )}

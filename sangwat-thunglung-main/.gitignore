@@ -16,3 +16,6 @@ node_modules
 .DS_Storenext-env.d.ts
 *.tsbuildinfo
 out/
+
+# copied from node_modules at build time
+public/ocr/
