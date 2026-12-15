@@ -24,7 +24,7 @@ export function itemsFromLines(lines: EditLine[], products: Product[]): OrderIte
   const byId = new Map(products.map((p) => [p.id, p]))
   return lines.map((l, k) => {
     const p = l.productId ? byId.get(l.productId) : undefined
-    return { id: p ? p.id : `custom:${Date.now()}-${k}`, name: p ? productLabel(p) : l.name.trim(), unit: l.unit, qty: round2(l.qty), price: round2(l.price) }
+    return { id: p ? p.id : `custom:${Date.now()}-${k}`, name: p ? (l.name.trim().startsWith(productLabel(p)) ? l.name.trim() : productLabel(p)) : l.name.trim(), unit: l.unit, qty: round2(l.qty), price: round2(l.price) }
   })
 }
 
@@ -131,7 +131,7 @@ export function BillEditor({ title, subtitle, products, customers, initialCustom
         </div>
 
         {mismatch && (
-          <p className="be-mismatch"><AlertTriangle size={18} /> ยอดในรูปบิล ฿{money(statedTotal!)} ไม่ตรงกับที่คำนวณได้ ฿{money(total)} ลองตรวจจำนวนและราคาอีกครั้ง</p>
+          <p className="be-mismatch"><AlertTriangle size={18} /> {image ? 'ยอดในรูปบิล' : 'ยอดรวมที่พูด'} ฿{money(statedTotal!)} ไม่ตรงกับที่คำนวณได้ ฿{money(total)} ลองตรวจจำนวนและราคาอีกครั้ง</p>
         )}
         <div className="be-total"><span>รวมทั้งบิล</span><strong>฿{money(total)}</strong></div>
 

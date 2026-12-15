@@ -126,13 +126,19 @@ export function VoiceOrder({ products, customers, orders, onSave, onDelete, onOp
     let noPrice = false
     r.items.forEach((it: VoiceItem, k) => {
       const p = it.productId ? byId.get(it.productId) : undefined
-      const name = it.name ?? (p ? (p.brand?.trim() ? `${p.name} ${p.brand}` : p.name) : 'สินค้า')
+      const base = it.name ?? (p ? (p.brand?.trim() ? `${p.name} ${p.brand}` : p.name) : 'สินค้า')
+      const name = it.detail ? `${base} ${it.detail}` : base
       const price = it.price ?? (p ? unitPrice(p, it.unit) : 0)
       if (!price) noPrice = true
       lines.push({ id: p ? p.id : `custom:${Date.now()}-${k}`, name, unit: it.unit, qty: it.qty, price })
       edit.push({ key: lineKey(), productId: p ? p.id : '', name, unit: it.unit, qty: it.qty, price, unsure: !price })
     })
-    if (noPrice) return { check: { title: 'ใส่ราคาให้ครบก่อนบันทึก', subtitle: 'ระบบไม่ได้ยินราคาของบางรายการ', customer: r.customer, lines: edit, saveLabel: 'บันทึกบิล' } }
+    if (noPrice) return { check: { title: 'ใส่ราคาให้ครบก่อนบันทึก', subtitle: 'ระบบไม่ได้ยินราคาของบางรายการ', customer: r.customer, lines: edit, statedTotal: r.total, saveLabel: 'บันทึกบิล' } }
+    // the total read out from the paper bill does not match the lines: check before saving
+    const sum = lines.reduce((x, l) => x + l.qty * l.price, 0)
+    if (r.total && Math.abs(r.total - sum) >= 1) {
+      return { check: { title: 'ยอดรวมไม่ตรงกับที่พูด', subtitle: `พูดยอดรวม ฿${r.total.toLocaleString('th-TH')} แต่รายการรวมได้ ฿${sum.toLocaleString('th-TH')}`, customer: r.customer, lines: edit, statedTotal: r.total, saveLabel: 'บันทึกบิล' } }
+    }
     const order = onSave(r.customer || 'ลูกค้าทั่วไป', lines, { onShort })
     return order ? { order } : { error: 'บันทึกบิลไม่ได้' }
   }
@@ -155,7 +161,7 @@ export function VoiceOrder({ products, customers, orders, onSave, onDelete, onOp
       const res = saveParsed(r)
       if (res.order) saved.push(res.order)
       else if (res.check && !check) check = res.check
-      else if (res.check) problems.push(`${r.customer || 'บิล'}: ไม่ได้ยินราคา ลองพูดบิลนี้ใหม่พร้อมราคา`)
+      else if (res.check) problems.push(`${r.customer || 'บิล'}: ${res.check.title} ลองพูดบิลนี้ใหม่`)
       else if (res.error) problems.push(`${r.customer || 'บิล'}: ${res.error}`)
     }
     setError(problems.join('\n'))
@@ -166,7 +172,7 @@ export function VoiceOrder({ products, customers, orders, onSave, onDelete, onOp
     ]
     setNotice(saved.length || check ? notes.join('\n') : '')
     if (check) setEditor(check)
-    if (!saved.length) { say(check ? 'กรุณาใส่ราคาให้ครบ แล้วกดบันทึกค่ะ' : 'ไม่ได้ยินราคา หรือบันทึกไม่ได้ ลองพูดใหม่นะคะ'); return }
+    if (!saved.length) { say(check ? (check.title.startsWith('ยอดรวม') ? 'ยอดรวมไม่ตรงกับที่พูด กรุณาตรวจรายการ แล้วกดบันทึกค่ะ' : 'กรุณาใส่ราคาให้ครบ แล้วกดบันทึกค่ะ') : 'ไม่ได้ยินราคา หรือบันทึกไม่ได้ ลองพูดใหม่นะคะ'); return }
     setLastId(saved[saved.length - 1].id)
     const sum = saved.reduce((x, o) => x + o.total, 0)
     say(saved.length === 1
@@ -447,7 +453,7 @@ export function VoiceOrder({ products, customers, orders, onSave, onDelete, onOp
           {listening ? <Square size={50} fill="currentColor" /> : <Mic size={58} />}
         </button>
         <b className="vo-mic-label">{listening ? 'กำลังฟัง… พูดจบแล้วกดหยุด' : 'กดแล้วพูด 1 บิล'}</b>
-        {!listening && !live && <small className="vo-example">พูดชื่อลูกค้า สินค้า จำนวน และราคา เช่น<br />“ลุงชัย ข้าวเหนียว ตราเสือดำ 1 ถุง 1,500 บาท”<br />กดหยุดแล้วระบบจะสร้างบิลให้ทันที · พูด “บิลใหม่” เพื่อขึ้นบิลถัดไป<br />พูดผิด: “ยกเลิก” หรือ “ไม่ใช่ 3 ถุง”</small>}
+        {!listening && !live && <small className="vo-example">พูดชื่อลูกค้า สินค้า จำนวน และราคา เช่น<br />“ลุงชัย ข้าวเหนียว ตราเสือดำ 1 ถุง 1,500 บาท”<br />กดหยุดแล้วระบบจะสร้างบิลให้ทันที · พูด “บิลใหม่” เพื่อขึ้นบิลถัดไป<br />พูดผิด: “ยกเลิก” หรือ “ไม่ใช่ 3 ถุง”<br />อ่านบิลกระดาษ: อ่านทีละบรรทัดตามบิลได้เลย เช่น “15 ถุง กระต่ายทอง 40K 750” แล้วปิดท้ายด้วย “รวมเงิน 79,000” ระบบจะเช็กยอดให้</small>}
         {live && <p className="vo-heard">“{live}”</p>}
         {error && <p className="vo-error">{error}</p>}
         {notice && <p className="vo-warn">{notice}</p>}

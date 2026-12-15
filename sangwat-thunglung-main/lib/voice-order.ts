@@ -19,8 +19,14 @@ export type VoiceItem = {
   alternatives: string[]
   /** true when no amount was heard and 1 was assumed */
   qtyGuessed: boolean
+  /** extra words said right after the product: bag size "40K", "เชือกแดง" */
+  detail?: string
 }
-export type VoiceParse = { customer: string; items: VoiceItem[]; unknown: string[]; text: string }
+export type VoiceParse = {
+  customer: string; items: VoiceItem[]; unknown: string[]; text: string
+  /** the bill total that was said ("รวมเงิน 23,650"), to check against the lines */
+  total?: number
+}
 
 // ---------------------------------------------------------------- text helpers
 
@@ -70,8 +76,9 @@ export function thaiWordsToNumber(words: string): number | null {
 }
 
 /** a number at position i: digits, Thai number words, "ครึ่ง", decimals with "จุด" or "." */
-function readNumber(s: string, i: number): { value: number; end: number } | null {
-  const rest = s.slice(i)
+function readNumber(s: string, i: number, stop = Infinity): { value: number; end: number } | null {
+  // a number never runs across a pause: "750 15 ถุง" is 750 then 15, not 75015
+  const rest = s.slice(i, stop)
   let m = rest.match(/^\d+(?:\.\d+)?/)
   let value: number | null = null
   let len = 0
@@ -99,13 +106,18 @@ function readNumber(s: string, i: number): { value: number; end: number } | null
 
 const UNIT_WORDS: [string, VoiceUnit, number][] = [
   ['กิโลกรัม', 'kg', 1], ['กิโล', 'kg', 1], ['กก.', 'kg', 1], ['กก', 'kg', 1], ['kg', 'kg', 1], ['โล', 'kg', 1], ['ขีด', 'kg', 0.1],
-  ['กระสอบ', 'bag', 1], ['ถุง', 'bag', 1], ['แพ็ค', 'bag', 1], ['ห่อ', 'bag', 1],
+  ['กระสอบ', 'bag', 1], ['ถุง', 'bag', 1], ['แพ็ค', 'bag', 1], ['แพ็ก', 'bag', 1], ['แพค', 'bag', 1], ['แพก', 'bag', 1], ['ห่อ', 'bag', 1],
 ]
 const readUnit = (s: string, i: number) => {
   const u = UNIT_WORDS.find(([w]) => s.startsWith(w, i))
   return u ? { unit: u[1], factor: u[2], end: i + u[0].length } : null
 }
 const MONEY = ['บาท', 'บ.']
+/** bag size said after a product: "40K", "5 เค", "40 กิโล" */
+const SIZE_K = /^(k|เค)/
+const SIZE_KG = /^(กิโลกรัม|กิโล|กก\.?|kg|โล)/
+/** "รวมเงิน 23650", "ยอดรวม", "ทั้งหมด": the bill total that was said */
+const TOTAL_WORD = /(?:ยอดรวม|ยอดเงิน|รวมเงิน|รวมทั้งหมด|รวมทั้งสิ้น|รวมยอด|ทั้งหมด|ทั้งสิ้น|รวม)(?:เป็นเงิน|เป็น|เงิน)?/g
 
 // words that carry no meaning for the order
 const FILLERS = ['แล้วก็', 'แล้ว', 'และ', 'กับ', 'อีก', 'ก็', 'เอา', 'ขอ', 'สั่ง', 'ซื้อ', 'ให้', 'ด้วย', 'หน่อย', 'ครับ', 'ค่ะ', 'คะ', 'นะ', 'จ้า', 'จ้ะ', 'ที่', 'เป็น', 'ของ', 'ลูกค้า', 'ชื่อ', 'บิล', 'ออเดอร์', 'รายการ', 'ราคา', 'รวม', 'ทั้งหมด', 'เท่าไร', 'ละ']
@@ -141,6 +153,14 @@ function buildAliases(products: VoiceProduct[]): Alias[] {
     add(name, p.id, 'name')
     const plain = name.replace(/[\d.%]+/g, '')
     add(plain, p.id, 'name')
+    // "อรุ่นทอง 40K" is also said "อรุ่นทอง 40 กิโล" / "อรุ่นทอง 40 เค", or just "อรุ่นทอง"
+    const size = name.match(/(\d+(?:\.\d+)?)(k|เค|กิโลกรัม|กิโล|กก\.?|kg)/)
+    if (size) {
+      for (const w of ['k', 'เค', 'กิโล', 'กก', 'โล']) add(name.replace(size[0], size[1] + w), p.id, 'name')
+      add(name.replace(size[0], ''), p.id, 'name')
+    }
+    // "ช้าง 5 ดาว" is also heard as "ช้างห้าดาว"
+    if (/\d/.test(name)) add(name.replace(/\d+/g, (d) => numberWords(Number(d))), p.id, 'name')
     if (plain.startsWith('ข้าว') && plain.length > 5) add(plain.slice(4), p.id, 'name')
     const brand = squash(p.brand || '')
     if (brand) {
@@ -172,6 +192,7 @@ export function parseVoiceOrder(text: string, products: VoiceProduct[], knownCus
   const boundary = new Set<number>()
   for (const ch of norm) { if (ch === ' ') boundary.add(s.length); else s += ch }
   const used = new Array(s.length).fill(false)
+  const pauseAfter = (i: number) => { let k = i + 1; while (k < s.length && !boundary.has(k)) k++; return k }
   const mark = (a: number, b: number) => { for (let k = a; k < b; k++) used[k] = true }
   const free = (a: number, b: number) => !used.slice(a, b).some(Boolean)
 
@@ -185,6 +206,20 @@ export function parseVoiceOrder(text: string, products: VoiceProduct[], knownCus
   const commands: Ev[] = []
   for (const [re, type] of [[/ยกเลิก(?:รายการ)?(?:สุดท้าย|ล่าสุด|อันนี้|อันเมื่อกี้)?/g, 'cancel'], [/(?:ไม่ใช่|แก้เป็น|แก้ใหม่เป็น|เปลี่ยนเป็น|ขอแก้เป็น)/g, 'correct']] as const) {
     for (const m of s.matchAll(re)) if (free(m.index!, m.index! + m[0].length)) { commands.push({ type, start: m.index!, end: m.index! + m[0].length }); mark(m.index!, m.index! + m[0].length) }
+  }
+
+  // 0c. "รวมเงิน 23650 บาท": the total of the bill, not a line
+  let total: number | undefined
+  for (const m of s.matchAll(TOTAL_WORD)) {
+    const at = m.index!, after = at + m[0].length
+    if (!free(at, after)) continue
+    const n = readNumber(s, after, pauseAfter(after))
+    if (!n || n.value < 1 || readUnit(s, n.end) || !free(after, n.end)) continue
+    let end = n.end
+    const money = MONEY.find((w) => s.startsWith(w, end))
+    if (money) end += money.length
+    total = n.value
+    mark(at, end)
   }
 
   // 1. product mentions (longest alias first, no overlaps)
@@ -202,6 +237,7 @@ export function parseVoiceOrder(text: string, products: VoiceProduct[], knownCus
   }
   hits.sort((a, b) => a.start - b.start)
   const events: Ev[] = []
+  const sizes = new Map<number, string>()
   for (let i = 0; i < hits.length; i++) {
     let { start, end } = hits[i]
     let ids = [...hits[i].alias.ids]
@@ -217,6 +253,21 @@ export function parseVoiceOrder(text: string, products: VoiceProduct[], knownCus
       end = hits[i + 1].end
       i++
     }
+    // bag size right after the name: "กระต่ายทอง 40K", "กระต่ายทอง 40 กิโล 15 ถุง" (not "ข้าวขาว 10 กิโล" = 10 kg)
+    const n = readNumber(s, end, pauseAfter(end))
+    if (n && free(end, n.end)) {
+      const k = s.slice(n.end).match(SIZE_K) ?? s.slice(n.end).match(SIZE_KG)
+      if (k && free(n.end, n.end + k[0].length)) {
+        const after = n.end + k[0].length
+        let isSize = SIZE_K.test(k[0])
+        if (!isSize) {
+          const q = readNumber(s, after, pauseAfter(after))
+          const u = readUnit(s, q ? q.end : after)
+          isSize = !!u && u.unit === 'bag' && (!!q || s.startsWith('ละ', u.end))
+        }
+        if (isSize) { sizes.set(start, `${n.value}K`); mark(end, after); end = after }
+      }
+    }
     events.push({ type: 'product', start, end, ids, alternatives: union.filter((id) => id !== ids[0]) })
   }
 
@@ -226,7 +277,7 @@ export function parseVoiceOrder(text: string, products: VoiceProduct[], knownCus
     // "ถุงละ 1500" / "กิโลละ 30": price per unit
     const perUnitWord = readUnit(s, i)
     if (perUnitWord && s.startsWith('ละ', perUnitWord.end)) {
-      const n = readNumber(s, perUnitWord.end + 2)
+      const n = readNumber(s, perUnitWord.end + 2, pauseAfter(perUnitWord.end + 2))
       if (n) {
         let end = n.end
         const money = MONEY.find((w) => s.startsWith(w, end))
@@ -235,7 +286,7 @@ export function parseVoiceOrder(text: string, products: VoiceProduct[], knownCus
         mark(i, end); i = end - 1; continue
       }
     }
-    const n = readNumber(s, i)
+    const n = readNumber(s, i, pauseAfter(i))
     if (n && free(i, n.end)) {
       let value = n.value, end = n.end
       const money = MONEY.find((w) => s.startsWith(w, end))
@@ -320,7 +371,7 @@ export function parseVoiceOrder(text: string, products: VoiceProduct[], knownCus
 
   events.forEach((e, idx) => {
     if (e.type === 'product') {
-      startItem({ productId: e.ids[0], unit: defaultUnit(e.ids[0]), qty: 1, alternatives: [...e.ids.slice(1), ...e.alternatives].filter((v, k, a) => a.indexOf(v) === k), qtyGuessed: true, _fromProduct: true })
+      startItem({ productId: e.ids[0], unit: defaultUnit(e.ids[0]), qty: 1, alternatives: [...e.ids.slice(1), ...e.alternatives].filter((v, k, a) => a.indexOf(v) === k), qtyGuessed: true, _fromProduct: true, ...(sizes.has(e.start) ? { detail: sizes.get(e.start) } : {}) })
       return
     }
     if (e.type === 'cancel') { items.pop(); cur = items[items.length - 1] ?? null; correcting = false; return }
@@ -335,6 +386,12 @@ export function parseVoiceOrder(text: string, products: VoiceProduct[], knownCus
         c.productId = ''; c.alternatives = []; c._fromProduct = false
         return
       }
+      // words right after a product, before its amount or price: "อรุ่นทอง 40K เชือกแดง 21 ถุง"
+      const prev = events[idx - 1]
+      if (c && c._fromProduct && !c._hasPrice && prev?.type === 'product' && !e.named && nextNonText(idx)?.type !== 'product') {
+        c.detail = c.detail ? `${c.detail} ${e.text}` : e.text
+        return
+      }
       const next = nextNonText(idx)
       const beforeAnyItem = !items.length && !customer
       const nextIsProduct = !next || next.type === 'product'
@@ -344,6 +401,10 @@ export function parseVoiceOrder(text: string, products: VoiceProduct[], knownCus
         if (beforeAnyItem) {
           const following = events.slice(idx + 1).find((x) => x.type === 'text' && x.start < (next?.start ?? Infinity))
           if (following) { customer = e.text; return }
+          // amount first, as bills are written: "ช้อไทรสิน 5 ถุง หันดี 880"
+          const k = events.indexOf(next!)
+          const then = events[k + 1], after = events.slice(k + 2).find((x) => x.type !== 'text')
+          if (next?.type === 'qty' && then?.type === 'product' && after && after.type !== 'qty') { customer = e.text; return }
         }
         startItem({ productId: '', name: e.text, unit: 'bag', qty: 1, alternatives: [], qtyGuessed: true })
         return
@@ -373,13 +434,26 @@ export function parseVoiceOrder(text: string, products: VoiceProduct[], knownCus
   for (const it of items) {
     const { _total, _perUnit, _fromProduct, _hasPrice, ...item } = it
     if (_perUnit !== undefined) item.price = _perUnit
-    else if (_total !== undefined) item.price = Math.round((_total / (item.qty || 1)) * 100) / 100
+    else if (_total !== undefined) item.price = totalOrEach(_total, item)
     // the same shop product, unit and price said twice -> add up
-    const same = out.find((m) => m.productId && m.productId === item.productId && m.unit === item.unit && m.price === item.price && !m.name && !item.name)
+    const same = out.find((m) => m.productId && m.productId === item.productId && m.unit === item.unit && m.price === item.price && !m.name && !item.name && m.detail === item.detail)
     if (same) { same.qty = Math.round((same.qty + item.qty) * 1000) / 1000; same.qtyGuessed = same.qtyGuessed && item.qtyGuessed }
     else out.push(item)
   }
-  return { customer, items: out, unknown, text }
+  return { customer, items: out, unknown, text, ...(total !== undefined ? { total } : {}) }
+
+  /**
+   * "2 ถุง 3000" is 3000 for the line, but "15 ถุง 750" (as written on a bill) is 750 a bag:
+   * a line price that would make one bag far too cheap is the price of one bag.
+   */
+  function totalOrEach(value: number, item: VoiceItem) {
+    const qty = item.qty || 1
+    const each = value / qty
+    const p = byId.get(item.productId)
+    const ref = (p ? (item.unit === 'bag' ? p.bagPrice : p.kgPrice) : 0) || 0
+    const cheap = ref > 0 ? each < 0.4 * ref && value >= 0.4 * ref && value <= 2.5 * ref : item.unit === 'bag' && each < 100 && value >= 100
+    return qty > 1 && cheap ? value : Math.round(each * 100) / 100
+  }
 }
 
 
@@ -435,7 +509,7 @@ export function vocabScore(text: string, products: VoiceProduct[]) {
   const s = squash(text)
   let score = 0
   for (const a of buildAliases(products)) if (s.includes(a.text)) score += a.text.length
-  score += (s.match(/\d+|บาท|ถุง|กิโล|โล|กระสอบ/g) ?? []).length * 2
+  score += (s.match(/\d+|บาท|ถุง|กิโล|โล|กระสอบ|แพ็?[คก]/g) ?? []).length * 2
   return score
 }
 
@@ -446,6 +520,9 @@ export function parseVoiceBills(text: string, products: VoiceProduct[], knownCus
     .map((part) => parseVoiceOrder(part, products, knownCustomers))
     .filter((r) => r.items.length > 0)
 }
+
+/** Thai words for a whole number: 5 -> "ห้า", 21 -> "ยี่สิบเอ็ด" */
+function numberWords(n: number) { return bahtText(n).replace(/บาทถ้วน$/, '') }
 
 /** Thai words for an amount of money, for reading totals aloud ("2,590" -> "สองพันห้าร้อยเก้าสิบบาทถ้วน") */
 export function bahtText(amount: number) {
