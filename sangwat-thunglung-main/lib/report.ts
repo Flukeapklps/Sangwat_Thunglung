@@ -1,5 +1,5 @@
 // Builds a real Excel (.xlsx) report that opens as tables in Excel / Google Sheets / Numbers.
-import { dailySummary, dateKeyOf, type Order, type Product, summarize, unitLabel } from '@/lib/pos'
+import { dailySummary, dateKeyOf, itemUnit, type Order, type Product, summarize } from '@/lib/pos'
 
 const bold = { fontWeight: 'bold' as const, backgroundColor: '#EDF4EC' }
 const money = '#,##0.00'
@@ -29,7 +29,7 @@ export async function downloadExcelReport(orders: Order[], products: Product[], 
   const itemRows = [
     head(['วันที่', 'เลขที่ออเดอร์', 'ลูกค้า', 'สินค้า', 'จำนวน', 'หน่วย', 'ราคา/หน่วย', 'ยอดขาย']),
     ...sorted.flatMap((o) => o.items.map((i) => [
-      { value: dateKeyOf(o.createdAt) }, { value: o.id }, { value: o.customer }, { value: i.name }, { value: i.qty }, { value: unitLabel(i.unit) },
+      { value: dateKeyOf(o.createdAt) }, { value: o.id }, { value: o.customer }, { value: i.name }, { value: i.qty }, { value: itemUnit(i) },
       n(i.price), n(i.price * i.qty),
     ])),
   ]

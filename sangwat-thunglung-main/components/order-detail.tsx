@@ -2,7 +2,7 @@
 
 import { useRef, useState } from 'react'
 import { FileDown, Trash2, X } from 'lucide-react'
-import { formatDateTime, money, type Order, unitLabel } from '@/lib/pos'
+import { formatDateTime, itemUnit, money, type Order } from '@/lib/pos'
 
 const SHOP_NAME = 'แสงวัฒน์ ทุ่งลุง (Sangwat)'
 
@@ -60,7 +60,7 @@ export function Receipt({ order }: { order: Order }) {
             <tr key={`${i.id}-${i.unit}-${idx}`}>
               <td>{idx + 1}</td>
               <td>{i.name}</td>
-              <td className="num">{money(i.qty)} {unitLabel(i.unit)}</td>
+              <td className="num">{money(i.qty)} {itemUnit(i)}</td>
               <td className="num">฿{money(i.price)}</td>
               <td className="num">฿{money(i.price * i.qty)}</td>
             </tr>

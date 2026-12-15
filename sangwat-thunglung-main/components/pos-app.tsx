@@ -9,7 +9,7 @@ import {
   type Cart, categoryOf, compressImage, dailySummary, type DateRange, DEFAULT_CATEGORY, formatDateKey, formatDateTime,
   inRange, mergeRemote, money, normalizeOrder, normalizeProduct, num, type Order, type OrderItem, type Product,
   imageCandidates, readStorage, round2, shiftDays, stockOf, summarize, todayKey, totalStock, type Unit,
-  unitLabel, unitPrice, withStatus, writeStorage,
+  itemUnit, tracksStock, unitPrice, withStatus, writeStorage,
 } from '@/lib/pos'
 import { type Diagnosis, diagnoseSheet, fetchSheet, postSheet, type SheetAction, type SheetData, type SheetMode, SheetRejected, withDate } from '@/lib/sync'
 import { OrderDetailModal } from '@/components/order-detail'
@@ -67,9 +67,9 @@ function returnStock(products: Product[], orders: Order[]) {
 // bill numbers must be unique even when several bills are saved in the same millisecond
 // (one recording can hold several bills); Google Sheet skips an order id it already has
 let lastOrderStamp = 0
-function newOrderId() {
+function newOrderId(prefix = 'POS') {
   lastOrderStamp = Math.max(Date.now(), lastOrderStamp + 1)
-  return `POS-${lastOrderStamp}`
+  return `${prefix}-${lastOrderStamp}`
 }
 
 export default function PosApp() {
@@ -314,7 +314,10 @@ export default function PosApp() {
    * quiet: no pop-up; a sale larger than the recorded stock is still saved (stock goes to 0) and reported through onShort.
    * replace: an existing bill being edited: its stock comes back first and it keeps its number and time.
    */
-  const placeOrder = (customerName: string, items: OrderItem[], opts: { openBill?: boolean; quiet?: boolean; replace?: Order; onShort?: (names: string[]) => void } = {}): Order | null => {
+  const placeOrder = (customerName: string, items: OrderItem[], opts: { openBill?: boolean; quiet?: boolean; replace?: Order; onShort?: (names: string[]) => void; noStock?: boolean } = {}): Order | null => {
+    // a bill that is only a sales record (voice / photo) never touches the stock; an edited bill keeps its kind
+    const noStock = opts.replace ? !tracksStock(opts.replace) : !!opts.noStock
+    const oldTracked = !!opts.replace && tracksStock(opts.replace)
     const fail = (msg: string) => { if (!opts.quiet) alert(msg); return null }
     const name = customerName.trim() || (opts.quiet ? 'ลูกค้าทั่วไป' : '')
     if (!name) return fail('กรุณาระบุชื่อลูกค้า')
@@ -322,8 +325,8 @@ export default function PosApp() {
     if (!lines.length) return fail('กรุณาเลือกสินค้าอย่างน้อย 1 รายการ')
     const need = new Map<string, { bag: number; kg: number }>()
     // lines that are not shop products (id 'custom:…', e.g. spoken items not in the list) have no stock to check
-    for (const i of lines) { if (i.id.startsWith('custom:') || !productById.has(i.id)) continue; const n = need.get(i.id) ?? { bag: 0, kg: 0 }; n[i.unit] += i.qty; need.set(i.id, n) }
-    const base = opts.replace ? returnStock(products, [opts.replace]) : products
+    for (const i of lines) { if (noStock || i.id.startsWith('custom:') || !productById.has(i.id)) continue; const n = need.get(i.id) ?? { bag: 0, kg: 0 }; n[i.unit] += i.qty; need.set(i.id, n) }
+    const base = oldTracked ? returnStock(products, [opts.replace!]) : products
     const baseById = new Map(base.map((p) => [p.id, p]))
     const short: string[] = []
     for (const [id, n] of need) {
@@ -336,17 +339,17 @@ export default function PosApp() {
     const total = round2(lines.reduce((s, i) => s + i.price * i.qty, 0))
     const order: Order = opts.replace
       ? { ...opts.replace, customer: name, items: lines, total }
-      : { id: newOrderId(), customer: name, createdAt: new Date().toISOString(), items: lines, total }
+      : { id: newOrderId(noStock ? 'VO' : 'POS'), customer: name, createdAt: new Date().toISOString(), items: lines, total }
 
     setOrders((xs) => (opts.replace ? xs.map((x) => (x.id === order.id ? order : x)) : [order, ...xs]))
     // deduct stock immediately; status flips to "out of stock" automatically when it reaches 0
-    setProducts((ps) => (opts.replace ? returnStock(ps, [opts.replace]) : ps).map((p) => {
+    if (!noStock || oldTracked) setProducts((ps) => (oldTracked ? returnStock(ps, [opts.replace!]) : ps).map((p) => {
       const n = need.get(p.id)
       if (!n) return p
       return withStatus({ ...p, bagStock: p.bagStock - n.bag, kgStock: p.kgStock - n.kg, updatedAt: Date.now() })
     }))
-    if (opts.replace) enqueue({ type: 'deleteOrders', ids: [order.id], restock: true })
-    enqueue({ type: 'upsertOrders', orders: [withDate(order)], deductStock: true })
+    if (opts.replace) enqueue({ type: 'deleteOrders', ids: [order.id], restock: oldTracked })
+    enqueue({ type: 'upsertOrders', orders: [withDate(order)], deductStock: !noStock })
     if (opts.openBill !== false) setDetail({ order, justCreated: true })
     return order
   }
@@ -358,8 +361,13 @@ export default function PosApp() {
   const deleteOrders = (list: Order[], restock: boolean) => {
     const ids = new Set(list.map((o) => o.id))
     setOrders((xs) => xs.filter((x) => !ids.has(x.id)))
-    if (restock) setProducts((ps) => returnStock(ps, list))
-    enqueue({ type: 'deleteOrders', ids: [...ids], restock })
+    // voice / photo bills never took stock, so they never give any back
+    const back = restock ? list.filter(tracksStock) : []
+    if (back.length) setProducts((ps) => returnStock(ps, back))
+    const backIds = new Set(back.map((o) => o.id))
+    if (backIds.size) enqueue({ type: 'deleteOrders', ids: [...backIds], restock: true })
+    const rest = [...ids].filter((id) => !backIds.has(id))
+    if (rest.length) enqueue({ type: 'deleteOrders', ids: rest, restock: false })
     setDeleteRequest(null)
     setDetail(null)
   }
@@ -508,7 +516,7 @@ export default function PosApp() {
         )}
         {!hydrated ? <p className="empty">กำลังโหลดข้อมูล...</p> : <>
           {tab === 'voice' && (() => {
-            return <VoiceOrder products={products} customers={customers} orders={orders} onSave={(c, items, opts) => placeOrder(c, items, { openBill: false, quiet: true, ...opts })} onDelete={(o) => deleteOrders([o], true)} onOpenBill={openOrder} />
+            return <VoiceOrder products={products} customers={customers} orders={orders} onSave={(c, items, opts) => placeOrder(c, items, { openBill: false, quiet: true, noStock: true, ...opts })} onDelete={(o) => deleteOrders([o], true)} onOpenBill={openOrder} />
           })()}
           {tab === 'overview' && <Overview orders={orders} products={products} sync={sync} go={setTab} onAddProduct={() => { setTab('products'); setModal(null) }} onOpenOrder={openOrder} clearToday={() => askDelete(orders.filter((o) => inRange(o.createdAt, { from: todayKey(), to: todayKey() })), `ออเดอร์วันนี้ (${formatDateKey(todayKey())})`)} />}
           {tab === 'products' && <Products products={products} categories={categories} onAdd={() => setModal(null)} onEdit={setModal} onDelete={deleteProduct} />}
@@ -765,7 +773,7 @@ function Orders({ products, categories, cart, cartItems, cartTotal, setQty, cust
         <div className="cart-header"><h3>สรุปออเดอร์</h3><span>{cartItems.length} รายการ {cartItems.length > 0 && <button className="text-link danger" onClick={clearCart}>ล้าง</button>}</span></div>
         {cartItems.map((i) => (
           <div className="cart-line" key={`${i.id}-${i.unit}`}>
-            <span>{i.name}<small>{money(i.qty)} {unitLabel(i.unit)} × ฿{money(i.price)}</small></span>
+            <span>{i.name}<small>{money(i.qty)} {itemUnit(i)} × ฿{money(i.price)}</small></span>
             <b>฿{money(i.qty * i.price)}</b>
           </div>
         ))}

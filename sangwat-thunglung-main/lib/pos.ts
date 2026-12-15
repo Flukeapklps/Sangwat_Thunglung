@@ -27,6 +27,8 @@ export type OrderItem = {
   qty: number
   /** selling price per unit */
   price: number
+  /** counting word said for a line that is not in ถุง / กก. ("แพ็ค", "ขวด") */
+  unitName?: string
 }
 
 export type Order = {
@@ -43,6 +45,10 @@ export type Cart = Record<string, { bag: number; kg: number }>
 export const DEFAULT_CATEGORY = 'ทั่วไป'
 
 export const unitLabel = (u: Unit) => (u === 'bag' ? 'ถุง' : 'กก.')
+/** the unit shown on a bill line */
+export const itemUnit = (i: { unit: Unit; unitName?: string }) => i.unitName || unitLabel(i.unit)
+/** bills made by voice / photo ("VO-…") are only a sales record: they never change the stock */
+export const tracksStock = (o: { id: string }) => !o.id.startsWith('VO-')
 
 export function money(value: number) {
   return new Intl.NumberFormat('th-TH', { maximumFractionDigits: 2 }).format(Number.isFinite(value) ? value : 0)
@@ -91,6 +97,7 @@ export function normalizeOrder(raw: any): Order {
     unit: i.unit === 'kg' ? 'kg' : 'bag',
     qty: num(i.qty),
     price: num(i.price),
+    ...(i.unitName ? { unitName: String(i.unitName) } : {}),
   }))
   const total = raw.total !== undefined ? num(raw.total) : items.reduce((s, i) => s + i.price * i.qty, 0)
   return {

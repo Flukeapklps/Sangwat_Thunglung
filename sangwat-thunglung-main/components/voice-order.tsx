@@ -6,7 +6,7 @@
 // (speech recognition and speech come from the phone / browser itself).
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { BarChart3, Camera, ChevronLeft, ChevronRight, FileText, ImageUp, Keyboard, Mic, PenLine, Pencil, Printer, RefreshCw, RotateCw, SkipForward, Square, Trash2, Volume2 } from 'lucide-react'
-import { dateKeyOf, formatDateKey, money, type Order, type OrderItem, type Product, shiftDays, todayKey, unitPrice } from '@/lib/pos'
+import { dateKeyOf, formatDateKey, money, type Order, type OrderItem, type Product, shiftDays, todayKey, tracksStock, unitPrice } from '@/lib/pos'
 import { bahtText, parseVoiceBills, type VoiceItem, type VoiceParse, vocabScore } from '@/lib/voice-order'
 import { parseBillText } from '@/lib/bill-text'
 import { asPhotoError, PhotoError } from '@/lib/photo-input'
@@ -56,7 +56,7 @@ function say(text: string) {
   } catch {}
 }
 
-const unitWord = (u: 'bag' | 'kg') => (u === 'bag' ? 'ถุง' : 'กก.')
+const unitWord = (u: 'bag' | 'kg', name?: string) => name || (u === 'bag' ? 'ถุง' : 'กก.')
 
 export function VoiceOrder({ products, customers, orders, onSave, onDelete, onOpenBill }: {
   products: Product[]; customers: string[]; orders: Order[]
@@ -130,8 +130,9 @@ export function VoiceOrder({ products, customers, orders, onSave, onDelete, onOp
       const name = it.detail ? `${base} ${it.detail}` : base
       const price = it.price ?? (p ? unitPrice(p, it.unit) : 0)
       if (!price) noPrice = true
-      lines.push({ id: p ? p.id : `custom:${Date.now()}-${k}`, name, unit: it.unit, qty: it.qty, price })
-      edit.push({ key: lineKey(), productId: p ? p.id : '', name, unit: it.unit, qty: it.qty, price, unsure: !price })
+      const unitName = it.unit === 'bag' ? it.unitName : undefined
+      lines.push({ id: p ? p.id : `custom:${Date.now()}-${k}`, name, unit: it.unit, qty: it.qty, price, ...(unitName ? { unitName } : {}) })
+      edit.push({ key: lineKey(), productId: p ? p.id : '', name, unit: it.unit, qty: it.qty, price, unsure: !price, ...(unitName ? { unitName } : {}) })
     })
     if (noPrice) return { check: { title: 'ใส่ราคาให้ครบก่อนบันทึก', subtitle: 'ระบบไม่ได้ยินราคาของบางรายการ', customer: r.customer, lines: edit, statedTotal: r.total, saveLabel: 'บันทึกบิล' } }
     // the total read out from the paper bill does not match the lines: check before saving
@@ -299,7 +300,7 @@ export function VoiceOrder({ products, customers, orders, onSave, onDelete, onOp
   }
 
   const removeBill = (o: Order) => {
-    if (!confirm(`ลบบิลของ ${o.customer} ยอด ฿${money(o.total)} ใช่ไหม? (สินค้าจะคืนเข้าสต็อก)`)) return
+    if (!confirm(`ลบบิลของ ${o.customer} ยอด ฿${money(o.total)} ใช่ไหม?${tracksStock(o) ? ' (สินค้าจะคืนเข้าสต็อก)' : ''}`)) return
     onDelete(o)
     if (lastId === o.id) setLastId(null)
   }
@@ -435,7 +436,7 @@ export function VoiceOrder({ products, customers, orders, onSave, onDelete, onOp
       initialCustomer={editor.customer} initialLines={editor.lines} statedTotal={editor.statedTotal}
       image={editor.image} rawText={editor.rawText} saveLabel={editor.saveLabel}
       onSave={saveFromEditor} onCancel={() => setEditor(null)} rawOpen={editor.rawOpen}
-      onDelete={editor.replace ? () => { const o = editor.replace!; if (confirm(`ลบบิลของ ${o.customer} ยอด ฿${money(o.total)} ใช่ไหม? (สินค้าจะคืนเข้าสต็อก)`)) { onDelete(o); setEditor(null) } } : undefined}
+      onDelete={editor.replace ? () => { const o = editor.replace!; if (confirm(`ลบบิลของ ${o.customer} ยอด ฿${money(o.total)} ใช่ไหม?${tracksStock(o) ? ' (สินค้าจะคืนเข้าสต็อก)' : ''}`)) { onDelete(o); setEditor(null) } } : undefined}
     />
   )
 
@@ -453,7 +454,7 @@ export function VoiceOrder({ products, customers, orders, onSave, onDelete, onOp
           {listening ? <Square size={50} fill="currentColor" /> : <Mic size={58} />}
         </button>
         <b className="vo-mic-label">{listening ? 'กำลังฟัง… พูดจบแล้วกดหยุด' : 'กดแล้วพูด 1 บิล'}</b>
-        {!listening && !live && <small className="vo-example">พูดชื่อลูกค้า สินค้า จำนวน และราคา เช่น<br />“ลุงชัย ข้าวเหนียว ตราเสือดำ 1 ถุง 1,500 บาท”<br />กดหยุดแล้วระบบจะสร้างบิลให้ทันที · พูด “บิลใหม่” เพื่อขึ้นบิลถัดไป<br />พูดผิด: “ยกเลิก” หรือ “ไม่ใช่ 3 ถุง”<br />อ่านบิลกระดาษ: อ่านทีละบรรทัดตามบิลได้เลย เช่น “15 ถุง กระต่ายทอง 40K 750” แล้วปิดท้ายด้วย “รวมเงิน 79,000” ระบบจะเช็กยอดให้</small>}
+        {!listening && !live && <small className="vo-example">พูดชื่อลูกค้า สินค้า จำนวน และราคา เช่น<br />“ลุงชัย ข้าวเหนียว ตราเสือดำ 1 ถุง 1,500 บาท”<br />กดหยุดแล้วระบบจะสร้างบิลให้ทันที · พูด “บิลใหม่” เพื่อขึ้นบิลถัดไป<br />พูดผิด: “ยกเลิก” หรือ “ไม่ใช่ 3 ถุง”<br />พูดชื่อสินค้าอะไรก็ได้ ไม่ต้องมีในหน้าสินค้า (บิลจากเสียงไม่ตัดสต็อก)<br />อ่านบิลกระดาษ: อ่านทีละบรรทัดตามบิลได้เลย เช่น “15 ถุง กระต่ายทอง 40K 750” แล้วปิดท้ายด้วย “รวมเงิน 79,000” ระบบจะเช็กยอดให้</small>}
         {live && <p className="vo-heard">“{live}”</p>}
         {error && <p className="vo-error">{error}</p>}
         {notice && <p className="vo-warn">{notice}</p>}
@@ -522,7 +523,7 @@ export function VoiceOrder({ products, customers, orders, onSave, onDelete, onOp
                 <strong>฿{money(o.total)}</strong>
               </div>
               <ul>
-                {o.items.map((i, k) => <li key={k}><span>{i.name}</span><span>{money(i.qty)} {unitWord(i.unit)} × ฿{money(i.price)}</span><b>฿{money(i.qty * i.price)}</b></li>)}
+                {o.items.map((i, k) => <li key={k}><span>{i.name}</span><span>{money(i.qty)} {unitWord(i.unit, i.unitName)} × ฿{money(i.price)}</span><b>฿{money(i.qty * i.price)}</b></li>)}
               </ul>
               <div className="vo-billcard-actions">
                 <button onClick={() => say(`บิล ${o.customer} รวม ${bahtText(o.total)}`)} aria-label="อ่านยอด"><Volume2 size={18} /> อ่านยอด</button>
@@ -550,10 +551,10 @@ function Summary({ orders, onBack, onOpenBill, onEdit }: { orders: Order[]; onBa
     c.bills++; c.total += o.total; m.set(o.customer, c); return m
   }, new Map<string, { name: string; bills: number; total: number }>()).values()].sort((a, b) => b.total - a.total)
   const byProduct = [...list.flatMap((o) => o.items).reduce((m, i) => {
-    const key = `${i.name}|${i.unit}`
-    const p = m.get(key) ?? { name: i.name, unit: i.unit, qty: 0, total: 0 }
+    const key = `${i.name}|${i.unit}|${i.unitName ?? ''}`
+    const p = m.get(key) ?? { name: i.name, unit: i.unit, unitName: i.unitName, qty: 0, total: 0 }
     p.qty += i.qty; p.total += i.qty * i.price; m.set(key, p); return m
-  }, new Map<string, { name: string; unit: 'bag' | 'kg'; qty: number; total: number }>()).values()].sort((a, b) => b.total - a.total)
+  }, new Map<string, { name: string; unit: 'bag' | 'kg'; unitName?: string; qty: number; total: number }>()).values()].sort((a, b) => b.total - a.total)
   const max = Math.max(1, ...byCustomer.map((c) => c.total))
   const isToday = day === todayKey()
 
@@ -594,7 +595,7 @@ function Summary({ orders, onBack, onOpenBill, onEdit }: { orders: Order[]; onBa
         <div className="vo-panel">
           <h3>สินค้าที่ขายได้</h3>
           {byProduct.map((p) => (
-            <div className="vo-prod" key={`${p.name}${p.unit}`}><span>{p.name}</span><span>{money(p.qty)} {unitWord(p.unit)}</span><b>฿{money(p.total)}</b></div>
+            <div className="vo-prod" key={`${p.name}${p.unit}`}><span>{p.name}</span><span>{money(p.qty)} {unitWord(p.unit, p.unitName)}</span><b>฿{money(p.total)}</b></div>
           ))}
         </div>
       )}

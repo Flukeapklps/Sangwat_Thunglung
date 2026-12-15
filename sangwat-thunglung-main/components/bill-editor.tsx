@@ -7,7 +7,7 @@ import { useMemo, useState } from 'react'
 import { AlertTriangle, Check, Plus, Trash2, X } from 'lucide-react'
 import { money, type OrderItem, type Product, round2, unitPrice } from '@/lib/pos'
 
-export type EditLine = { key: string; productId: string; name: string; unit: 'bag' | 'kg'; qty: number; price: number; unsure?: boolean }
+export type EditLine = { key: string; productId: string; name: string; unit: 'bag' | 'kg'; qty: number; price: number; unsure?: boolean; unitName?: string }
 
 let seq = 0
 export const lineKey = () => `l${Date.now().toString(36)}${(seq++).toString(36)}`
@@ -16,7 +16,7 @@ const productLabel = (p: Product) => (p.brand?.trim() ? `${p.name} ${p.brand}` :
 /** bill lines from a saved order (for editing) */
 export function linesFromItems(items: OrderItem[], products: Product[]): EditLine[] {
   const ids = new Set(products.map((p) => p.id))
-  return items.map((i) => ({ key: lineKey(), productId: ids.has(i.id) ? i.id : '', name: i.name, unit: i.unit, qty: i.qty, price: i.price }))
+  return items.map((i) => ({ key: lineKey(), productId: ids.has(i.id) ? i.id : '', name: i.name, unit: i.unit, qty: i.qty, price: i.price, ...(i.unitName ? { unitName: i.unitName } : {}) }))
 }
 
 /** EditLine[] -> order lines; products keep their id, anything else becomes a free-text line */
@@ -24,7 +24,7 @@ export function itemsFromLines(lines: EditLine[], products: Product[]): OrderIte
   const byId = new Map(products.map((p) => [p.id, p]))
   return lines.map((l, k) => {
     const p = l.productId ? byId.get(l.productId) : undefined
-    return { id: p ? p.id : `custom:${Date.now()}-${k}`, name: p ? (l.name.trim().startsWith(productLabel(p)) ? l.name.trim() : productLabel(p)) : l.name.trim(), unit: l.unit, qty: round2(l.qty), price: round2(l.price) }
+    return { id: p ? p.id : `custom:${Date.now()}-${k}`, name: p ? (l.name.trim().startsWith(productLabel(p)) ? l.name.trim() : productLabel(p)) : l.name.trim(), unit: l.unit, qty: round2(l.qty), price: round2(l.price), ...(l.unitName && l.unit === 'bag' ? { unitName: l.unitName } : {}) }
   })
 }
 
