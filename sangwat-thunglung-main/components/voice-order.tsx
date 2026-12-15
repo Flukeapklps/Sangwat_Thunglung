@@ -503,6 +503,7 @@ export function VoiceOrder({ products, customers, orders, onSave, onDelete, onOp
         {!photo && <small>{photoMode === 'hand'
           ? 'ลายมือ: เขียนบรรทัดละรายการ ถ่ายตรง ๆ ในที่สว่าง อ่านในเครื่องนี้ทั้งหมด (ครั้งแรกโหลดตัวอ่าน ~78 MB) · ตัวเลขลายมือต้องตรวจทุกครั้ง'
           : 'ถ่ายให้เห็นบิลเต็มใบ ตรง ๆ ในที่สว่าง · เลือกได้หลายรูปพร้อมกัน · ระบบจะให้ตรวจทุกครั้งก่อนบันทึก'}</small>}
+        <small className="vo-build">เวอร์ชัน {(process.env.NEXT_PUBLIC_BUILD_ID ?? 'dev').split('-').pop()}</small>
       </div>
 
       {todays.length > 0 && (

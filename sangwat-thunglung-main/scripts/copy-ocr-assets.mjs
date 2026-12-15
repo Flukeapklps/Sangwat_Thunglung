@@ -1,6 +1,6 @@
 // Copies the bill-reading (OCR) engine and its Thai/English language data into public/ocr,
 // so the website serves them itself: no outside service, works the same on every phone.
-import { copyFileSync, mkdirSync } from 'node:fs'
+import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 
@@ -28,3 +28,8 @@ for (const f of ['ort.wasm.min.mjs', 'ort.webgpu.min.mjs', 'ort-wasm-simd-thread
   copyFileSync(join(ortDist, f), join(process.cwd(), 'public', 'hw', 'ort', f))
 }
 console.log('Handwriting runtime copied to public/hw/ort')
+
+// build id: the open page compares it with public/version.json to notice a newer deploy (phones keep old tabs for days)
+const buildId = (process.env.GITHUB_SHA || '').slice(0, 7) + '-' + Date.now().toString(36)
+writeFileSync(join(process.cwd(), 'public', 'version.json'), JSON.stringify({ id: buildId }))
+console.log('Build id', buildId)

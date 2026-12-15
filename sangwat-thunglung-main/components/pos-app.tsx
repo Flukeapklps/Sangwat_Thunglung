@@ -15,6 +15,7 @@ import { type Diagnosis, diagnoseSheet, fetchSheet, postSheet, type SheetAction,
 import { OrderDetailModal } from '@/components/order-detail'
 import { HelpCenter } from '@/components/help-center'
 import { VoiceOrder } from '@/components/voice-order'
+import { BUILD_ID, latestBuild, reloadTo } from '@/lib/update-check'
 
 // the shop's shared Google Sheet – every device connects here automatically
 const DEFAULT_SHEET_URL = 'https://script.google.com/macros/s/AKfycbxF0l9Njl_DsAZOwyfvh80cRFBron_v-SvsMrkpA1ERQrSQ6RXA68ljqAUFanGcW88WDg/exec'
@@ -73,6 +74,15 @@ function newOrderId() {
 
 export default function PosApp() {
   const [hydrated, setHydrated] = useState(false)
+  // a newer version of the app is on the website (an old tab is still showing the previous one)
+  const [update, setUpdate] = useState<string | null>(null)
+  useEffect(() => {
+    latestBuild().then((id) => { if (id && !reloadTo(id)) setUpdate(id) })
+    const onShow = () => { if (!document.hidden) latestBuild().then((id) => id && setUpdate(id)) }
+    document.addEventListener('visibilitychange', onShow)
+    window.addEventListener('pageshow', onShow)
+    return () => { document.removeEventListener('visibilitychange', onShow); window.removeEventListener('pageshow', onShow) }
+  }, [])
   const [tab, setTab] = useState<Tab>('voice')
   const [products, setProducts] = useState<Product[]>([])
   const [orders, setOrders] = useState<Order[]>([])
@@ -432,7 +442,8 @@ export default function PosApp() {
   const syncText = SYNC_TEXT[sync]
 
   return (
-    <div className="pos-shell">
+    <div className="pos-shell" data-build={BUILD_ID}>
+      {update && <button className="update-bar" onClick={() => window.location.reload()}>มีเวอร์ชันใหม่ของแอป · แตะตรงนี้เพื่ออัปเดต</button>}
       <aside className="sidebar">
         <div className="brand">
           <img className="brand-logo" src={LOGO_URL} alt="Sangwat แสงวัฒน์ ทุ่งลุง" />
